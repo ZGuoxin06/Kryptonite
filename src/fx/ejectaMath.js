@@ -16,31 +16,45 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export const EJECTA = {
   /** 碎石总体积 / 坑体积（同一配比适用于所有技能，保证「同尺寸=同质量」） */
-  volRatio: 5e-4, // 原 1.2e-4 太小：一次大爆炸只有 4 块，看着像几坨大土而不是碎石雨
+  volRatio: 1.373e-4, // 与 countMeanSize 同步缩到 0.65³：块数/总质量不变，单块视觉尺寸 0.65×
   /** 质量标定：每 1 R³ 炸掉的土折合多少黏土单位（与 ClayLedger 同一货币） */
   massPerR3: 1.6,
   minCraterVolume: 1e-5, // R³，太小的坑不出实体石块（只出尘）
-  chunkMinR: 0.006, // 碎屑级下限：单块最小缩放半径（R），让爆点炸出一片小碎石
-  chunkMaxR: 0.038, // 上限也压小：大块改成大量小块，总量仍由坑体积守恒
+  chunkMinR: 0.0039, // 碎屑级下限（0.65×）：单块最小缩放半径（R）
+  chunkMaxR: 0.0247, // 上限同步缩小（0.65×）：大块也变成小碎石，总量仍由坑体积守恒
   shapeFill: 0.55, // 体积代理系数（几何非实心球的填充率）
   countMin: 4,
   countMax: 160, // 与 MAX_FRAGMENTS 对齐：每块落地都是可被小人搬运的实体
-  countMeanSize: 0.018, // 折算块数用的平均块径（R）：0.045→0.018 让一次爆炸出 40–70 块而非 4 块
+  countMeanSize: 0.0117, // 平均块径缩到 0.65×；volRatio 同步 ×0.65³，块数仍约 40–70
   poolMax: 320, // 飞行碎石 InstancedMesh 池（所有爆发共享，落地即腾位；≥2 次满爆发）
   gravity: 3.4, // R/s²（旧基准），Ejecta 内部按星球半径/慢放系数换算
-  drag: 0.15, // 1/s
+  drag: 0.018, // 基础低阻力：先稳定绕行，落地段由 Ejecta 渐进加大
   speedBase: 0.62, // 初速整体倍率 = base + gain·power
   speedGain: 0.55,
   // 抛射力度：原 0.38/0.55 只把碎石抬到 0.7 世界单位（17%R），看起来像贴地冒出来。
   // 提到 0.9/0.85 后最高约 2.5u（62%R）、滞空 2.4s，才有真正被炸飞的感觉。
-  upMin: 0.9, // 重块抛起速度（× speedScale）
-  upLight: 0.85, // 轻块额外抛起
+  upMin: 0.18, // 环绕优先：抛起速度压低，初速几乎全部走切向
+  upLight: 0.12, // 轻块只多一点点径向，避免抛物线落地
   tanMin: 0.45, // 横向速度略收：先往上炸，再散落坑周围，方便小人就近搬运
   tanLight: 0.6,
-  orbitFrac: 0.55, // 约一半土块进入环绕轨道：切向速度乘数，绕行后再落地
-  orbitTan: 1.75, // 环绕块的基础切向速度（接近圆轨道），保留少量径向落差
+  orbitFrac: 0.92, // 绝大多数土块进入环绕轨道：绕行后再落地
+  orbitTan: 1.78, // 接近圆轨道速度：先稳定绕行，之后靠渐进阻力螺旋落地
   rimMinFrac: 0.55, // 出生环带：坑缘内侧 55%–95%
   rimMaxFrac: 0.95,
+  orbitLift: 0.35, // 兼容旧字段：未带 orbitLane 的块仍用这个抬升高度
+  // 赤道环带高度（R）：环绕块在赤道面内、距地表这一区间入轨，形成有厚度的环。
+  orbitLaneMin: 0.26,
+  orbitLaneMax: 0.42,
+  orbitDecayStart: 4.8, // 绕行约一圈后开始渐进加大阻力
+  orbitDecayRate: 0.13, // 每秒叠加的额外阻力
+  // 供需平衡：碎石在轨绕行，地上待搬碎片少时才放行落地，避免全部堆在地表排队。
+  orbitHoldMin: 9, // 环绕块最短绕行时间（s）：飘久一点
+  orbitHoldMax: 18, // 环绕块最长绕行时间（s）：随机错峰
+  landQueueMax: 7, // 地上未认领碎片上限：达到就暂缓落地，等小人搬走再补
+  landInterval: 2.2, // 相邻两块落地的最小间隔（s）：匹配小人搬运速率（7并发/14s≈2s一块）
+  reorbitLift: 0.3, // 门控关闭时擦地碎石被抬回轨道的高度（R）
+  reorbitSpeed: 1.03, // 重新入轨速度相对圆轨道的倍率（略高，防止立刻再坠）
+  hardCap: 32, // 硬上限：超过就强制落地，避免碎石永远挂天上
 };
 
 /**
@@ -116,16 +130,30 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
     sizes.push(size);
     rawVolume += size ** 3 * EJECTA.shapeFill;
   }
-  // 缩放尺寸让碎石总体积命中目标（坑越大，总碎石越多；比例恒定）
-  const scale = rawVolume > 0 ? clamp(Math.cbrt(targetVolume / rawVolume), 0.55, 2.4) : 1;
+  // 缩放尺寸让碎石总体积精确命中目标（坑越大，总碎石越多；比例恒定）。
+  // 块数受实体池上限（countMax = MAX_FRAGMENTS）约束，封顶后只能靠尺寸补足体积；
+  // 这里不能把 scale 或单块尺寸钳回 [chunkMinR, chunkMaxR]，否则大坑会凭空少掉质量
+  //（实测 25R³ 坑只剩 22% 质量）。
+  const scale = rawVolume > 0 ? Math.cbrt(targetVolume / rawVolume) : 1;
   let volume = 0;
   for (let i = 0; i < count; i += 1) {
-    sizes[i] = clamp(sizes[i] * scale, EJECTA.chunkMinR, EJECTA.chunkMaxR);
+    sizes[i] *= scale;
     volume += sizes[i] ** 3 * EJECTA.shapeFill;
+  }
+  // 缩放后的真实尺寸区间：轻重分级按实际区间算，
+  // 否则大坑全部超出抽签上限后，所有块会得到同一个 vUp（质量→初速失效）。
+  let sizeLo = Infinity;
+  let sizeHi = 0;
+  for (let i = 0; i < count; i += 1) {
+    if (sizes[i] < sizeLo) sizeLo = sizes[i];
+    if (sizes[i] > sizeHi) sizeHi = sizes[i];
   }
 
   const speedScale = EJECTA.speedBase + EJECTA.speedGain * p;
-  const span = EJECTA.chunkMaxR - EJECTA.chunkMinR || 1;
+  const span = sizeHi - sizeLo || 1;
+  // 一次爆发的环绕块共用同一个绕行方向（顺行或逆行），形成一条方向一致的赤道环带，
+  // 而不是每块各绕各的随机大圆。
+  const orbitSign = rng() < 0.5 ? -1 : 1;
   const chunks = [];
   let sizeMin = Infinity;
   let sizeMax = 0;
@@ -143,7 +171,7 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
   for (let i = 0; i < count; i += 1) {
     const size = sizes[i];
     const mass = density * size ** 3 * EJECTA.shapeFill;
-    const norm = clamp((size - EJECTA.chunkMinR) / span, 0, 1);
+    const norm = count > 1 ? clamp((size - sizeLo) / span, 0, 1) : 0;
     const light = 1 - norm;
     // 质量 → 初速：v_up 随「越重越小」单调下降；因 m ∝ size³，等价于 v_up ∝ m^(1/3) 的负斜率
     // 每块再叠一点随机抖动，避免落点整齐地停在一个环带上，而是铺开覆盖整颗球
@@ -163,7 +191,15 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
       // 这样落点会围绕炸点随机撒开（有近有远、四面八方），供小人散开搬运。
       flightAz: rng() * Math.PI * 2,
       orbit: willOrbit,
-      lateral: (rng() - 0.5) * 2 * vTan * 0.35,
+      // 赤道环：所有环绕块固定在星球赤道面（局部 y=0）内绕行。
+      // orbitAzOffset 决定进入赤道环的经度：以炸点所在经度为基准展开 ±108°，
+      // 所以环带仍从炸点附近"长出来"，但轨道面统一为赤道。
+      orbitAzOffset: (rng() - 0.5) * Math.PI * 1.2,
+      orbitLane: EJECTA.orbitLaneMin + rng() * (EJECTA.orbitLaneMax - EJECTA.orbitLaneMin),
+      orbitSign,
+      // 绕行时长纯随机（不按质量分级），落点由随机相位决定，铺满赤道各地。
+      orbitHold: EJECTA.orbitHoldMin + rng() * (EJECTA.orbitHoldMax - EJECTA.orbitHoldMin),
+      lateral: willOrbit ? 0 : (rng() - 0.5) * 2 * vTan * 0.35,
       spin: 0.6 + rng() * 1.6,
       colorIdx: (rng() * 4) | 0,
     });

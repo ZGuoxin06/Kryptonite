@@ -1,8 +1,28 @@
-const { app, BrowserWindow, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, protocol } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
-const W = 320;
-const H = 320;
+const W = 280;
+const H = 280;
+
+// 桌宠页面通过自定义协议加载：file:// 下 ES Module 会被 CORS 拦截，
+// 用 pet://bundle/... 指向项目根目录，才能直接 import 游戏里的 Planet / three。
+const ROOT = path.resolve(__dirname, '..');
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.woff2': 'font/woff2',
+};
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'pet', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
 
 let win = null;
 let alwaysOnTop = true;
@@ -44,6 +64,7 @@ if (!app.requestSingleInstanceLock()) {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
+        backgroundThrottling: false,
       },
     });
 
@@ -52,7 +73,7 @@ if (!app.requestSingleInstanceLock()) {
     win.webContents.on('did-finish-load', () => console.log('[pet] renderer loaded'));
     win.webContents.on('did-fail-load', (_event, code, desc) => console.error('[pet] load failed', code, desc));
     win.webContents.on('render-process-gone', (_event, details) => console.error('[pet] renderer gone', details));
-    win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+    win.loadURL('pet://bundle/desktop-pet/renderer/index.html');
 
     win.once('ready-to-show', () => {
       win.showInactive();
@@ -66,7 +87,7 @@ if (!app.requestSingleInstanceLock()) {
         const inside = Math.hypot(
           cursor.x - (b.x + b.width / 2),
           cursor.y - (b.y + b.height / 2 + 2),
-        ) <= Math.min(b.width, b.height) * 0.4;
+        ) <= Math.min(b.width, b.height) * 0.38;
         const ignore = !inside;
         if (ignore !== lastIgnore) {
           lastIgnore = ignore;
@@ -113,7 +134,27 @@ if (!app.requestSingleInstanceLock()) {
 
   ipcMain.on('quit', () => app.quit());
 
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    protocol.handle('pet', async (request) => {
+      try {
+        const { pathname } = new URL(request.url);
+        const rel = decodeURIComponent(pathname).replace(/^\/+/, '');
+        const filePath = path.resolve(ROOT, rel);
+        if (filePath !== ROOT && !filePath.startsWith(ROOT + path.sep)) {
+          return new Response('forbidden', { status: 403 });
+        }
+        const data = await fs.promises.readFile(filePath);
+        const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+        // 不让 Chromium 缓存自定义协议下的脚本/css，避免改了 renderer 仍加载旧版本
+        return new Response(data, {
+          headers: { 'content-type': type, 'cache-control': 'no-store' },
+        });
+      } catch (err) {
+        return new Response('not found: ' + err.message, { status: 404 });
+      }
+    });
+    createWindow();
+  });
 
   app.on('window-all-closed', () => app.quit());
   app.on('activate', () => {

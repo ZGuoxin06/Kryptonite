@@ -126,6 +126,11 @@ export class Ejecta {
         mass: 0, // 粘土单位（与 size³ 一致的物理质量）
         colorIdx: 0,
         age: 0,
+        orbit: false,
+        orbitHold: EJECTA.orbitDecayStart,
+        reorbits: 0,
+        orbitDir: null,
+        orbitSign: 1, // 赤道环绕行方向：同一爆发内的环绕块共用一个方向
         burst: null,
       });
     }
@@ -138,6 +143,7 @@ export class Ejecta {
     this.converted = 0;
     this.massConverted = 0; // 已落地转为持久实体的总质量（与 burst.massTotal 对账）
     this.overflow = 0;
+    this.landCooldown = 0; // 落地节流：相邻两块最小间隔
     this.updateMs = 0;
 
     if (bus) {
@@ -214,6 +220,8 @@ export class Ejecta {
     if (t1.lengthSq() < 1e-8) t1.set(1, 0, 0).cross(center);
     t1.normalize();
     const t2 = this._t2.crossVectors(center, t1).normalize();
+    // 炸点所在经度：环绕块以它为基准进入赤道环，所以环带仍与爆炸位置有关联。
+    const equatorAz = Math.atan2(center.z, center.x);
 
     for (let i = 0; i < plan.chunks.length; i += 1) {
       if (this.freeSlots() <= 0) break; // 池满：宁可少放，也不覆盖仍在飞的碎石
@@ -221,38 +229,56 @@ export class Ejecta {
       const slot = this._claimChunk();
       const chunk = this.chunks[slot];
 
-      // 出生点：坑缘环带（rimFrac × 命中角半径）
-      const ring = cap * c.rimFrac;
-      const sinR = Math.sin(ring);
-      const cosR = Math.cos(ring);
-      const dirR = this._dir
-        .copy(center)
-        .multiplyScalar(cosR)
-        .addScaledVector(t1, sinR * Math.cos(c.azimuth))
-        .addScaledVector(t2, sinR * Math.sin(c.azimuth))
-        .normalize();
-
-      // 切向方向在坑心切平面内按 flightAz 360° 随机：不再是一律朝外辐射，
-      // 而是每块土朝自己的随机方向飞，落点围绕炸点随机撒开，小人才能分散搬运。
-      const out = this._out
-        .copy(t1)
-        .multiplyScalar(Math.cos(c.flightAz ?? c.azimuth))
-        .addScaledVector(t2, Math.sin(c.flightAz ?? c.azimuth))
-        .normalize();
-      const lat = this._lat.crossVectors(dirR, out).normalize();
-      const ground = this.planet.surfaceRadius(dirR);
-
       const sx = c.size * this.R * (0.82 + this.rng() * 0.5);
       const sy = c.size * this.R * (0.62 + this.rng() * 0.5);
       const sz = c.size * this.R * (0.82 + this.rng() * 0.5);
 
       chunk.active = true;
-      chunk.pos.copy(dirR).multiplyScalar(ground + sy * 0.5);
-      chunk.vel
-        .copy(dirR)
-        .multiplyScalar(c.vUp * this.velScale)
-        .addScaledVector(out, c.vTan * this.velScale)
-        .addScaledVector(lat, c.lateral * this.velScale);
+      chunk.orbit = !!c.orbit;
+      chunk.orbitHold = c.orbitHold ?? EJECTA.orbitDecayStart;
+      chunk.reorbits = 0;
+      chunk.orbitDir = null;
+      chunk.orbitSign = c.orbitSign ?? 1;
+
+      if (chunk.orbit) {
+        // 赤道环：位置与切向速度都落在局部赤道面（y=0）。重力指向球心，
+        // 轨道会自然保持在这一平面内 —— 所有环绕块共用一条赤道，而不是各自随机大圆。
+        const az = equatorAz + (c.orbitAzOffset ?? 0);
+        const radial = this._dir.set(Math.cos(az), 0, Math.sin(az)).normalize();
+        const lane = c.orbitLane ?? EJECTA.orbitLift;
+        const lift = this.planet.surfaceRadius(radial) + sy * 0.5 + lane * this.R;
+        chunk.pos.copy(radial).multiplyScalar(lift);
+        const sign = chunk.orbitSign;
+        const tangent = this._out.set(-Math.sin(az) * sign, 0, Math.cos(az) * sign);
+        // 圆轨道速度 v = √(g·r)：与半径匹配，不会一出生就贴地或甩出去。
+        const vCirc = Math.sqrt(Math.max(0, this.gravity * lift));
+        chunk.vel.copy(tangent).multiplyScalar(vCirc * (0.98 + this.rng() * 0.04));
+        chunk.orbitDir = tangent.clone();
+      } else {
+        // 少数非环绕块：仍从坑缘沿随机 flightAz 抛出，抛物落地。
+        const ring = cap * c.rimFrac;
+        const sinR = Math.sin(ring);
+        const cosR = Math.cos(ring);
+        const dirR = this._dir
+          .copy(center)
+          .multiplyScalar(cosR)
+          .addScaledVector(t1, sinR * Math.cos(c.azimuth))
+          .addScaledVector(t2, sinR * Math.sin(c.azimuth))
+          .normalize();
+        const out = this._out
+          .copy(t1)
+          .multiplyScalar(Math.cos(c.flightAz ?? c.azimuth))
+          .addScaledVector(t2, Math.sin(c.flightAz ?? c.azimuth))
+          .normalize();
+        const lat = this._lat.crossVectors(dirR, out).normalize();
+        const ground = this.planet.surfaceRadius(dirR);
+        chunk.pos.copy(dirR).multiplyScalar(ground + sy * 0.5);
+        chunk.vel
+          .copy(dirR)
+          .multiplyScalar(c.vUp * this.velScale)
+          .addScaledVector(out, c.vTan * this.velScale)
+          .addScaledVector(lat, c.lateral * this.velScale);
+      }
       chunk.rot.set(this.rng() * TAU, this.rng() * TAU, this.rng() * TAU);
       chunk.rate.set(
         (this.rng() - 0.5) * 2 * c.spin,
@@ -305,7 +331,13 @@ export class Ejecta {
     }
 
     const g = this.gravity;
-    const drag = Math.exp(-this.drag * dt);
+    const dragBase = this.drag;
+    this.landCooldown = Math.max(0, this.landCooldown - dt);
+    // 地上待搬碎片数：达到上限就暂时不放行落地，让天上的碎石继续绕行。
+    const queued = this.fragments && typeof this.fragments.claimable === 'function'
+      ? this.fragments.claimable().length
+      : 0;
+    const gateOpen = queued < EJECTA.landQueueMax;
     let dirty = false;
 
     for (let i = 0; i < this.chunks.length; i += 1) {
@@ -316,8 +348,14 @@ export class Ejecta {
       const r = c.pos.length();
       const dir = this._dir.copy(c.pos).multiplyScalar(1 / Math.max(r, 1e-6));
 
+      // 环绕块先稳定绕行，超过各自的保持时间后阻力渐进加大，螺旋落地而不是到时限瞬移；
+      // orbitHold 随质量变化：重块更早衰减落地，轻块绕得更久（质量→落点）。
+      const decayStart = c.orbitHold ?? EJECTA.orbitDecayStart;
+      const extra = c.orbit && c.age > decayStart
+        ? Math.min(EJECTA.orbitDecayRate, (c.age - decayStart) * EJECTA.orbitDecayRate * 0.6)
+        : 0;
       c.vel.addScaledVector(dir, -g * dt);
-      c.vel.multiplyScalar(drag);
+      c.vel.multiplyScalar(Math.exp(-(dragBase + extra) * dt));
       c.pos.addScaledVector(c.vel, dt);
 
       c.rot.x += c.rate.x * dt;
@@ -326,10 +364,24 @@ export class Ejecta {
 
       const nr = c.pos.length();
       const floor = this.planet.surfaceRadius(dir) + c.sy * 0.45;
-      if (nr <= floor || c.age > 9) {
-        this._land(i, c, dir);
-        dirty = true;
-        continue;
+      if (nr <= floor || c.age > EJECTA.hardCap) {
+        // 供需门控：绕行时间不够、地上已排队、或落地间隔没到 → 抬回轨道再绕一圈。
+        // 硬上限兜底，保证碎石最终一定会落地，不会永远挂在天上。
+        // 门控：绕够时间 + 地上不排队 + 节流冷却 → 落地。
+        // 硬上限（默认）强制落地，避免碎石永远挂在天上反复绕。
+        // 回轨过多说明轨道退化（切向丢失），强制落地避免永久擦地循环。
+        const pastCap = c.age >= EJECTA.hardCap || (c.reorbits || 0) >= 3;
+        // 无论是否到硬上限，都要遵守落地节流冷却，避免同一帧集体落地造成排队。
+        const blocked = c.orbit && (this.landCooldown > 0
+          || (!pastCap && (c.age < c.orbitHold || !gateOpen)));
+        if (blocked) {
+          this._reorbit(c, dir, floor);
+        } else {
+          this._land(i, c, dir);
+          if (c.orbit) this.landCooldown = EJECTA.landInterval;
+          dirty = true;
+          continue;
+        }
       }
 
       this._q.setFromEuler(c.rot);
@@ -342,6 +394,52 @@ export class Ejecta {
 
     const ms = performance.now() - t0;
     this.updateMs = this.updateMs * 0.92 + ms * 0.08;
+  }
+
+  /**
+   * 擦地但未获放行：抬回高空、重新切入赤道轨道。
+   * 环绕块沿星球赤道面按原绕行方向回轨；非环绕块沿用惯性切向。
+   */
+  _reorbit(c, dir, floor) {
+    c.reorbits = (c.reorbits || 0) + 1;
+    if (c.orbit) {
+      // 赤道块回轨必须回到同一条赤道面：用当前经度重建径向/切向，
+      // 沿用本块入轨时的绕行方向，避免切向投影退化后乱飞。
+      const az = Math.atan2(c.pos.z, c.pos.x);
+      const radial = this._lat.set(Math.cos(az), 0, Math.sin(az)).normalize();
+      const lift = this.planet.surfaceRadius(radial) + c.sy * 0.45 + EJECTA.reorbitLift * this.R;
+      const sign = c.orbitSign || 1;
+      const tangent = this._v.set(-Math.sin(az) * sign, 0, Math.cos(az) * sign);
+      c.pos.copy(radial).multiplyScalar(lift);
+      const vCirc = Math.sqrt(Math.max(0, this.gravity * lift));
+      c.vel.copy(tangent).multiplyScalar(vCirc * EJECTA.reorbitSpeed * (0.98 + this.rng() * 0.04))
+        .addScaledVector(radial, vCirc * 0.1); // 轻微径向抬升，张开新轨道
+      c.orbitDir = tangent.clone();
+      return;
+    }
+    const lift = floor + EJECTA.reorbitLift * this.R;
+    // 只在第一次回轨时固化切向方向（来自 flightAz 随机），之后复用，避免每帧乱跳。
+    if (!c.orbitDir) {
+      this._v.copy(c.vel).addScaledVector(dir, -c.vel.dot(dir));
+      if (this._v.lengthSq() < 1e-8) {
+        this._t1.set(0, 1, 0).cross(dir);
+        if (this._t1.lengthSq() < 1e-8) this._t1.set(1, 0, 0).cross(dir);
+        this._v.copy(this._t1);
+      }
+      c.orbitDir = this._v.clone().normalize();
+    }
+    const tan = this._v.copy(c.orbitDir).addScaledVector(dir, -c.orbitDir.dot(dir));
+    if (tan.lengthSq() < 1e-6) {
+      this._t1.set(0, 1, 0).cross(dir);
+      if (this._t1.lengthSq() < 1e-8) this._t1.set(1, 0, 0).cross(dir);
+      tan.copy(this._t1);
+    }
+    tan.normalize();
+    c.pos.copy(dir).multiplyScalar(lift);
+    // 该半径的圆轨道速度 v = sqrt(g·r)（常数向心加速度模型）
+    const vCirc = Math.sqrt(Math.max(0, this.gravity * lift));
+    c.vel.copy(tan).multiplyScalar(vCirc * EJECTA.reorbitSpeed * (0.95 + this.rng() * 0.1))
+      .addScaledVector(dir, vCirc * 0.12); // 一点径向抬升，张开新轨道
   }
 
   /**
@@ -421,6 +519,7 @@ export class Ejecta {
     this.converted = 0;
     this.massConverted = 0;
     this.overflow = 0;
+    this.landCooldown = 0;
   }
 
   stats() {

@@ -7,6 +7,7 @@
 
 import { SwingDetector } from './swing.js';
 import { diagnoseMotion, MOTION_TEXT } from './motion-diag.js';
+import { decodeGradeFromPower, encodeGradeInPower, gradeFromForce } from '../core/force.js';
 
 const pad = document.querySelector('#pad');
 const statusDot = document.querySelector('#status-dot');
@@ -24,10 +25,14 @@ const moveRow = document.querySelector('#move-row');
 const moveSkillEl = document.querySelector('#move-skill');
 const movePowerEl = document.querySelector('#move-power');
 const movePowerTextEl = document.querySelector('#move-power-text');
+const moveGradeEl = document.querySelector('#move-grade');
 const httpsBanner = document.querySelector('#https-banner');
 
 const SKILL_COLOR = { punch: '#f2c58a', slash: '#bfe9ff', boom: '#ff9a5e', mold: '#9fd8a8' };
 const SKILL_NAME = { punch: '拳击', slash: '斩击', boom: '爆炸', mold: '捏' };
+const GRADE_COLOR = {
+  C: '#9ba4b3', B: '#8fcbb8', A: '#7fd4ff', S: '#ffd166', SS: '#ff9a5e', SSS: '#ff5e7a',
+};
 const VIBRATE = { punch: 30, slash: [16, 18, 12], boom: [55, 30, 80], mold: 12 };
 const GAPS = { punch: 120, slash: 160, boom: 260, stack: 70 };
 
@@ -75,11 +80,17 @@ async function post(action) {
 }
 
 /** 客户端限频，防止抖动/连点刷爆链路 */
-function send(kind, power = 1) {
+function send(kind, power = 1, extra = {}) {
   const now = performance.now();
   if (now - (lastSent[kind] || 0) < (GAPS[kind] || 90)) return false;
   lastSent[kind] = now;
-  post({ kind, power: Math.min(1, Math.max(0.2, power)), at: Date.now() });
+  const p = Math.min(1, Math.max(0.2, power));
+  const force = Number.isFinite(extra.force)
+    ? Math.min(1, Math.max(0, extra.force))
+    : p;
+  const grade = extra.grade || gradeFromForce(force).id;
+  // 旧服务端只转发 power：把档位藏进小数位，新老服务端都能拿到评级
+  post({ kind, power: encodeGradeInPower(p, grade), force, grade, at: Date.now() });
   return true;
 }
 
@@ -135,12 +146,20 @@ function stopBeat() {
 
 function showMove(move) {
   if (!moveRow) return;
-  const pct = Math.round((move.power || 0) * 100);
+  const force = Number.isFinite(move.force) ? move.force : (move.power || 0);
+  const pct = Math.round(force * 100);
+  const grade = move.grade || gradeFromForce(force).id;
   moveSkillEl.textContent = move.label || SKILL_NAME[move.skill] || move.skill;
   moveSkillEl.style.color = SKILL_COLOR[move.skill] || '';
   movePowerEl.style.width = `${pct}%`;
-  movePowerEl.style.background = SKILL_COLOR[move.skill] || 'var(--accent)';
+  movePowerEl.style.background = GRADE_COLOR[grade] || SKILL_COLOR[move.skill] || 'var(--accent)';
   movePowerTextEl.textContent = `${pct}%`;
+  if (moveGradeEl) {
+    moveGradeEl.textContent = grade;
+    moveGradeEl.style.color = GRADE_COLOR[grade] || '';
+    moveGradeEl.style.borderColor = GRADE_COLOR[grade] || '';
+    moveGradeEl.classList.toggle('top', grade === 'SSS' || grade === 'SS');
+  }
   moveRow.classList.add('live');
 }
 
@@ -149,17 +168,35 @@ function showMove(move) {
 function onHit(msg) {
   hits += 1;
   hitsEl.textContent = String(hits);
+  // 新服务端给 grade，旧服务端从 power 的小数位还原
+  const decoded = decodeGradeFromPower(msg.power ?? 1);
+  const gradeId = msg.grade || decoded.grade;
+  const power = decoded.power;
   const color = SKILL_COLOR[msg.skill] || '#ffffff';
   flash(color);
-  ripple(window.innerWidth / 2, window.innerHeight * 0.36, color, 1.6);
-  vibrate(msg.skill);
-  const powerText = Math.round((msg.power ?? 1) * 100);
-  toast(`${SKILL_NAME[msg.skill] || '命中'} ${powerText}% · 第 ${hits} 次`);
+  ripple(window.innerWidth / 2, window.innerHeight * 0.36, color, 1.1 + power * 0.9);
+  vibrate(msg.skill, power);
+  const powerText = Math.round(power * 100);
+  toast(`${SKILL_NAME[msg.skill] || '命中'} ${powerText}% · ${gradeId} 级 · 第 ${hits} 次`);
+  if (moveGradeEl) {
+    moveGradeEl.textContent = gradeId;
+    moveGradeEl.style.color = GRADE_COLOR[gradeId] || '';
+    moveGradeEl.style.borderColor = GRADE_COLOR[gradeId] || '';
+    moveGradeEl.classList.toggle('top', gradeId === 'SSS' || gradeId === 'SS');
+  }
 }
 
-function vibrate(skill) {
+/** 震动强度跟随命中力度：挥得越猛，手机反馈越重 */
+function vibrate(skill, power = 1) {
+  const base = VIBRATE[skill];
+  if (base == null) return;
+  const p = Math.min(1, Math.max(0.2, Number(power) || 0.2));
+  const k = 0.55 + 0.75 * p;
+  const seq = Array.isArray(base)
+    ? base.map((v) => Math.max(6, Math.round(v * k)))
+    : Math.max(6, Math.round(base * k));
   try {
-    navigator.vibrate?.(VIBRATE[skill]);
+    navigator.vibrate?.(seq);
   } catch {
     /* iOS Safari 不支持 vibrate，靠闪光/波纹反馈 */
   }
@@ -279,7 +316,7 @@ function onMotion(e) {
   const t = e.timeStamp > 0 ? e.timeStamp : performance.now();
   const move = swing.push(t, incl, lin);
   if (!move) return;
-  if (send(move.skill, move.power)) showMove(move);
+  if (send(move.skill, move.power, { force: move.force, grade: move.grade })) showMove(move);
 }
 
 async function enableMotion() {
@@ -364,19 +401,22 @@ function endGesture(e, cancelled) {
   if (dt >= 550 && dist < 36) {
     const charge = Math.min(1, (dt - 550) / 1400);
     const power = 0.55 + charge * 0.45;
-    if (send('boom', power)) showMove({ skill: 'boom', power, label: '蓄力 · 爆破' });
+    const force = 0.45 + charge * 0.55;
+    if (send('boom', power, { force })) showMove({ skill: 'boom', power, force, label: '蓄力 · 爆破' });
     ripple(e.clientX, e.clientY, SKILL_COLOR.boom, 1.4);
     return;
   }
   if (dist > 40 && dt < 520) {
     const speed = dist / Math.max(16, dt);
     const power = Math.min(1, 0.45 + speed * 0.4);
-    if (send('slash', power)) showMove({ skill: 'slash', power, label: '横滑 · 斩击' });
+    // 触摸兜底没有陀螺仪：用屏幕滑动的“速度”近似力感，档位同样走六档
+    const force = Math.min(1, 0.28 + speed * 0.62);
+    if (send('slash', power, { force })) showMove({ skill: 'slash', power, force, label: '横滑 · 斩击' });
     ripple(e.clientX, e.clientY, SKILL_COLOR.slash, 1);
     return;
   }
   if (dt < 320) {
-    if (send('stack', 0.5)) ripple(e.clientX, e.clientY, SKILL_COLOR.mold, 0.7);
+    if (send('stack', 0.5, { force: 0.32 })) ripple(e.clientX, e.clientY, SKILL_COLOR.mold, 0.7);
   }
 }
 
@@ -390,7 +430,8 @@ document.querySelectorAll('.skills button').forEach((btn) => {
     const skill = btn.dataset.skill;
     if (!skill) return;
     const power = skill === 'boom' ? 0.85 : 1;
-    if (send(skill, power)) showMove({ skill, power, label: `${SKILL_NAME[skill]} · 按钮` });
+    const force = skill === 'boom' ? 0.7 : 0.8;
+    if (send(skill, power, { force })) showMove({ skill, power, force, label: `${SKILL_NAME[skill]} · 按钮` });
   });
 });
 

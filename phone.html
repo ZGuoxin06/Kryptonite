@@ -190,6 +190,17 @@
       color: #d9d2c6;
       font-variant-numeric: tabular-nums;
     }
+    #move-grade {
+      min-width: 24px;
+      padding: 1px 4px;
+      border: 1px solid #6f7787;
+      border-radius: 4px;
+      text-align: center;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: #9ba4b3;
+    }
+    #move-grade.top { box-shadow: 0 0 10px currentColor; }
     .skills {
       display: flex;
       gap: 10px;
@@ -261,6 +272,7 @@
     <span id="motion-state">体感未开启</span>
   </div>
   <div id="move-row" aria-live="polite">
+    <span id="move-grade">—</span>
     <span id="move-skill">待挥动</span>
     <span class="move-bar"><i id="move-power"></i></span>
     <span id="move-power-text" class="metric">—</span>

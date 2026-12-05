@@ -31,7 +31,8 @@ self.onmessage = (ev) => {
   if (m.type === 'init') {
     P = m.P;
     dirs = m.dirs;
-    heights = new Float32Array(P.COLS * P.ROWS);
+    // 主线程会带上初始高度场；缺失时退回全 0（仅兼容旧协议）
+    heights = m.heights || new Float32Array(P.COLS * P.ROWS);
     blockSize = chunkBlockSize(P);
     return;
   }

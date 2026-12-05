@@ -165,13 +165,20 @@ export function maybeStartMinionDemo(game) {
       hero.targetDir.copy(home.dir);
       hero.faceDir.lerp(home.face, 1 - Math.exp(-12 * dt));
     } else if (walk && hero.state !== 'ragdoll' && hero.state !== 'getup' && !hero.air.active) {
-      const t = performance.now() * 0.0011;
-      const a = Math.sin(t) * 0.9;
-      const base = home.face.clone();
-      const tangent = home.dir.clone();
-      base.addScaledVector(tangent, -base.dot(tangent)).normalize();
-      const s = up.clone().cross(base).normalize();
-      hero.targetDir.copy(base.multiplyScalar(Math.cos(a)).addScaledVector(s, Math.sin(a)).normalize());
+      // 沿 face 方向在球面上来回走：目标点以匹配步速的角速度移动，
+      // 小人永远"追不上"目标 → 行走动作不会停；走到端点折返时转身面向新的前进方向。
+      // （旧版目标点约 9s 才走一圈，小人 1.2s 就追上停住，所以"走一会没动作"）
+      const fwd = home.face.clone();
+      fwd.addScaledVector(hero.dir, -fwd.dot(hero.dir)).normalize();
+      const t = performance.now() * 0.001;
+      // 三角波：在 -0.30 ~ +0.30 弧度间往返，角速度 ≈ MINION_SPEED，匹配步速
+      const phase = (t * 0.29) % 2;
+      const tri = phase < 1 ? phase : 2 - phase; // 0→1→0
+      const a = (tri * 2 - 1) * 0.30; // -0.30 → +0.30 → -0.30
+      hero.targetDir.copy(home.dir)
+        .multiplyScalar(Math.cos(a))
+        .addScaledVector(fwd, Math.sin(a))
+        .normalize();
     }
 
     if (auto) {

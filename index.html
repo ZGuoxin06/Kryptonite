@@ -133,15 +133,14 @@
     <footer class="hud-bottom">
       <button id="btn-input">输入源：键鼠</button>
       <span class="sep"></span>
-      <span class="brush" title="笔刷范围：[ ] 或 Shift+滚轮调节，堆土/挖土/技能共用">
-        <button id="btn-brush-down" class="brush-btn" aria-label="缩小笔刷">−</button>
+      <span class="brush" title="笔刷范围：拖动滑块 / [ ] 键 / Shift+滚轮调节，堆土/挖土/技能共用">
         <span class="brush-label">笔刷</span>
         <b id="brush-val" class="brush-val">0.090</b>
+        <input id="brush-range" class="brush-range" type="range" min="0.012" max="0.32" step="0.001" value="0.09" aria-label="笔刷范围">
         <span id="brush-dot" class="brush-dot" title="笔刷尺寸示意（星球上有贴地预览圈）"></span>
-        <button id="btn-brush-up" class="brush-btn" aria-label="放大笔刷">＋</button>
       </span>
       <span class="sep"></span>
-      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · [ ]/Shift+滚轮 调笔刷（球面圈=范围） · 1/2/3 技能</span>
+      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · 拖动笔刷滑块/[ ]/Shift+滚轮 调笔刷（球面圈=范围） · 1/2/3 技能</span>
       <span class="sep"></span>
       <button id="btn-reset">重置星球</button>
     </footer>

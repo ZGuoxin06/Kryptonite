@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAM_MAX, CAM_MIN, CAM_START } from '../core/config.js';
+import { CAM_MAX, CAM_MIN, CAM_START, WORLD_SCALE } from '../core/config.js';
 
 /** 球面轨道相机：拖拽旋转、滚轮缩放、受击震动 */
 export class CameraRig {
@@ -39,7 +39,7 @@ export class CameraRig {
     if (this.shake > 0.001) {
       this.shakeSeed += dt * 60;
       const s = this.shake;
-      this.camera.position.x += Math.sin(this.shakeSeed * 1.7) * s * 0.02;
+      this.camera.position.x += Math.sin(this.shakeSeed * 1.7) * s * 0.02 * WORLD_SCALE;
       this.camera.position.y += Math.cos(this.shakeSeed * 2.3) * s * 0.02;
       this.shake *= Math.exp(-14 * dt);
     }

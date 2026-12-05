@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 
 /**
- * 程序化粘土贴图：陶土色块 + 细土屑 + 指痕压纹，不加载任何外部纹理。
- * 同一张图既做 albedo 也做 bump，省一次 1024×512 的生成与显存。
+ * 程序化星球贴图：海洋蓝底 + 绿色大陆 + 两极白帽，保留粘土的手捏纹理。
+ * 同一张图既做 albedo 也做 bump（亮的陆地/冰盖凸起，暗的海洋凹陷），
+ * 不加载任何外部纹理，尺寸 1024×512。
  */
 export function createClayTexture() {
   const w = 1024;
@@ -19,43 +20,94 @@ export function createClayTexture() {
     return seed / 4294967296;
   };
 
-  ctx.fillStyle = '#b5885f';
-  ctx.fillRect(0, 0, w, h);
-
-  // 大块明暗：捏出来的深浅不一
-  const tones = ['#a97b56', '#c1936d', '#96694a', '#cfa17c', '#ab7f5c', '#8f6440'];
-  for (let i = 0; i < 90; i++) {
-    const cx = rnd() * w;
-    const cy = rnd() * h;
-    const rx = 30 + rnd() * 170;
-    const ry = 24 + rnd() * 120;
+  // 横向平铺：同一形状画在 -w / 0 / +w 三个位置，消除经度接缝
+  const ellipses = (fill, cx, cy, rx, ry, rot, blur, alpha) => {
     ctx.save();
-    ctx.filter = 'blur(9px)';
-    ctx.globalAlpha = 0.28 + rnd() * 0.4;
-    ctx.fillStyle = tones[(rnd() * tones.length) | 0];
+    ctx.filter = `blur(${blur}px)`;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = fill;
     for (const ox of [-w, 0, w]) {
       ctx.beginPath();
-      ctx.ellipse(cx + ox, cy, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.ellipse(cx + ox, cy, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
+  };
+
+  // —— 海洋底色：深浅蓝，像一层湿润的陶土 ——
+  ctx.fillStyle = '#3272a4';
+  ctx.fillRect(0, 0, w, h);
+
+  const oceanTones = ['#2a648f', '#3f83b5', '#4f93c2', '#25597f', '#3a7aa8'];
+  for (let i = 0; i < 70; i++) {
+    const cx = rnd() * w;
+    const cy = rnd() * h;
+    const rx = 60 + rnd() * 220;
+    const ry = 30 + rnd() * 110;
+    ellipses(oceanTones[(rnd() * oceanTones.length) | 0], cx, cy, rx, ry, rnd() * Math.PI, 16, 0.18 + rnd() * 0.22);
   }
 
-  // 细土屑：干裂的颗粒感
+  // —— 大陆：多团叠加的绿色土块 ——
+  const landTones = ['#5fa866', '#4f9558', '#6bb673', '#7aa868', '#8aa96b', '#579b5f'];
+  for (let c = 0; c < 14; c++) {
+    const cx = rnd() * w;
+    const cy = h * 0.16 + rnd() * h * 0.68;
+    const baseR = 34 + rnd() * 92;
+    const blobs = 4 + ((rnd() * 5) | 0);
+    for (let b = 0; b < blobs; b++) {
+      const dx = (rnd() - 0.5) * baseR * 1.9;
+      const dy = (rnd() - 0.5) * baseR * 1.1;
+      const rx = baseR * (0.45 + rnd() * 0.75);
+      const ry = baseR * (0.3 + rnd() * 0.6);
+      ellipses(landTones[(rnd() * landTones.length) | 0], cx + dx, cy + dy, rx, ry, rnd() * Math.PI, 6, 0.72 + rnd() * 0.22);
+    }
+  }
+
+  // 大陆上的沙地/高地：让绿色不至于一片纯色
+  for (let i = 0; i < 26; i++) {
+    const cx = rnd() * w;
+    const cy = h * 0.18 + rnd() * h * 0.64;
+    const rx = 14 + rnd() * 52;
+    const ry = 10 + rnd() * 34;
+    ellipses(rnd() > 0.45 ? '#c2a26b' : '#a9c98a', cx, cy, rx, ry, rnd() * Math.PI, 7, 0.3 + rnd() * 0.3);
+  }
+
+  // —— 两极白帽：边缘不规则，带一点奶油色 ——
+  for (const edge of [0, h]) {
+    const dir = edge === 0 ? 1 : -1;
+    for (let i = 0; i < 18; i++) {
+      const cx = rnd() * w;
+      const rx = 70 + rnd() * 230;
+      const ry = 16 + rnd() * 48;
+      const cy = edge + dir * (ry * 0.15 + rnd() * 20);
+      ellipses(rnd() > 0.35 ? '#eef6f3' : '#dcebe7', cx, cy, rx, ry, rnd() * Math.PI, 5, 0.9);
+    }
+  }
+
+  // —— 云与浪：很淡的白色带状，增加层次 ——
+  for (let i = 0; i < 16; i++) {
+    const cx = rnd() * w;
+    const cy = rnd() * h;
+    const rx = 40 + rnd() * 130;
+    const ry = 8 + rnd() * 24;
+    ellipses('#ffffff', cx, cy, rx, ry, rnd() * Math.PI, 12, 0.05 + rnd() * 0.06);
+  }
+
+  // —— 细土屑：颗粒感，保持捏捏乐的粗糙质地 ——
   for (let i = 0; i < 12000; i++) {
     const x = rnd() * w;
     const y = rnd() * h;
-    ctx.fillStyle = rnd() > 0.48 ? 'rgba(255,238,216,0.10)' : 'rgba(86,56,36,0.10)';
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,246,232,0.10)' : 'rgba(40,48,44,0.10)';
     ctx.fillRect(x, y, 1 + rnd() * 2, 1 + rnd() * 2);
   }
 
   // 指痕：三圈同心弧，按压留下的浅色纹理
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 14; i++) {
     const cx = rnd() * w;
     const cy = rnd() * h;
     const r0 = 16 + rnd() * 34;
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,240,222,0.15)';
+    ctx.strokeStyle = 'rgba(255,250,240,0.13)';
     ctx.lineWidth = 1.4 + rnd() * 2.2;
     for (let k = 0; k < 3; k++) {
       ctx.beginPath();

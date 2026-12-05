@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  createPhysics,
+  stepPhysics,
+  jointScale,
+  resetPhysics,
+} from './MinionPhysics.js';
 
 /**
  * W4 · 小人视觉层：单张蒙皮连体服（SkinnedMesh）。
@@ -18,38 +24,46 @@ const B = {
   hiR: 13, knR: 14, anR: 15,
 };
 
+// 骨骼相对父节点的偏移。父链累加后的世界坐标：
+//   髋 y=0.056 / 踝 y=0.008（腿长 0.048，占身高约 40%）
+//   肩 (±0.024, 0.088) / 肘 (±0.030, 0.062) / 手 (±0.035, 0.037)
+//     —— 三点共线外撇；起点移到肩球外侧，腋下留出明显 V 形空隙
+//   头 y=0.110（半径 0.019，占身高约 29%）
+// 左右腿 x=±0.009~0.015，脚踝间距 0.030 > 两倍腿半径 0.0124，彻底分开。
+// 手臂末端 x=±0.035 远离腿 x=±0.014，不粘连。
 const BONES = [
-  ['hips', new THREE.Vector3(0, 0.045, 0)],
-  ['spine', new THREE.Vector3(0, 0.018, 0)],
-  ['chest', new THREE.Vector3(0, 0.020, 0)],
-  ['head', new THREE.Vector3(0, 0.017, 0)],
-  ['shL', new THREE.Vector3(-0.017, 0.001, 0)],
-  ['elL', new THREE.Vector3(-0.011, -0.026, 0)],
-  ['haL', new THREE.Vector3(-0.002, -0.028, 0)],
-  ['shR', new THREE.Vector3(0.017, 0.001, 0)],
-  ['elR', new THREE.Vector3(0.011, -0.026, 0)],
-  ['haR', new THREE.Vector3(0.002, -0.028, 0)],
-  ['hiL', new THREE.Vector3(-0.007, 0.002, 0)],
-  ['knL', new THREE.Vector3(-0.002, -0.021, 0)],
-  ['anL', new THREE.Vector3(0, -0.016, 0)],
-  ['hiR', new THREE.Vector3(0.007, 0.002, 0)],
-  ['knR', new THREE.Vector3(0.002, -0.021, 0)],
-  ['anR', new THREE.Vector3(0, -0.016, 0)],
+  ['hips', new THREE.Vector3(0, 0.056, 0)],
+  ['spine', new THREE.Vector3(0, 0.012, 0)],
+  ['chest', new THREE.Vector3(0, 0.012, 0)],
+  ['head', new THREE.Vector3(0, 0.030, 0)],
+  ['shL', new THREE.Vector3(-0.024, 0.008, 0)],
+  ['elL', new THREE.Vector3(-0.006, -0.026, 0)],
+  ['haL', new THREE.Vector3(-0.005, -0.025, 0)],
+  ['shR', new THREE.Vector3(0.024, 0.008, 0)],
+  ['elR', new THREE.Vector3(0.006, -0.026, 0)],
+  ['haR', new THREE.Vector3(0.005, -0.025, 0)],
+  ['hiL', new THREE.Vector3(-0.009, 0, 0)],
+  ['knL', new THREE.Vector3(-0.003, -0.024, 0)],
+  ['anL', new THREE.Vector3(-0.003, -0.024, 0)],
+  ['hiR', new THREE.Vector3(0.009, 0, 0)],
+  ['knR', new THREE.Vector3(0.003, -0.024, 0)],
+  ['anR', new THREE.Vector3(0.003, -0.024, 0)],
 ];
 
-const bodyMatCache = ['#e9dfcf', '#e3d7c3', '#eee4d6'].map(
+// HFF Bob 风格：奶白橡胶，柔和哑光 + 薄薄一层清漆高光，无金属
+const bodyMatCache = ['#f4efe8', '#f1ebe1', '#f6f1ea'].map(
   (c) => new THREE.MeshPhysicalMaterial({
     color: c,
-    roughness: 0.41,
+    roughness: 0.78,        // HFF 软胶：强哑光，几乎没有塑料高光
     metalness: 0,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.5,
-    sheen: 0.45,
-    sheenColor: new THREE.Color('#fff1dc'),
-    sheenRoughness: 0.8,
-    specularIntensity: 0.6,
-    emissive: new THREE.Color('#2b1d12'),
-    emissiveIntensity: 0.045,
+    clearcoat: 0.06,        // 极薄柔光，模拟橡胶表面的漫反射
+    clearcoatRoughness: 0.9,
+    sheen: 0.35,            // 柔和边缘光，收一点避免丝绸感
+    sheenColor: new THREE.Color('#fffaf2'),
+    sheenRoughness: 1.0,
+    specularIntensity: 0.25,
+    emissive: new THREE.Color('#201810'),
+    emissiveIntensity: 0.03,
   }),
 );
 
@@ -124,35 +138,32 @@ function sdCapsule(x, y, z, ax, ay, az, bx, by, bz, r) {
   return Math.hypot(x - (ax + abx * t), y - (ay + aby * t), z - (az + abz * t)) - r;
 }
 function sdArm(x, y, z, side) {
-  const shx = side * 0.0170, shy = 0.0840;
-  const elx = side * 0.0280, ely = 0.0580;
-  const hax = side * 0.0300, hay = 0.0300;
-  let d = sdCapsule(x, y, z, shx, shy, 0, elx, ely, 0.002, 0.0075);
-  d = smin(d, sdCapsule(x, y, z, elx, ely, 0.002, hax, hay, 0.002, 0.0065), 0.004);
-  d = smin(d, sdSphere(x, y, z, hax, hay, 0.002, 0.0080), 0.004);
-  return d;
+  // 一根胶囊到末端圆头：不分两段 smin，肘部不会鼓出球状关节。
+  // 起点 (±0.024, 0.088) 在肩球外侧；腋下 (x≈±0.020, y≈0.076) 留出空隙。
+  return sdCapsule(x, y, z, side * 0.024, 0.088, 0, side * 0.035, 0.037, 0, 0.0044);
 }
 function sdLeg(x, y, z, side) {
-  const hix = side * 0.0070, hiy = 0.0470;
-  const knx = side * 0.0090, kny = 0.0260;
-  const anx = side * 0.0090, any = 0.0100;
-  let d = sdCapsule(x, y, z, hix, hiy, 0, knx, kny, 0, 0.0085);
-  d = smin(d, sdCapsule(x, y, z, knx, kny, 0, anx, any, 0.002, 0.0070), 0.005);
-  d = smin(d, sdEllipsoid(x, y, z, anx, 0.0060, 0.0080, 0.0080, 0.0060, 0.0110), 0.005);
-  return d;
+  // 一根胶囊到末端圆头：不分两段 smin，膝部没有球状关节。
+  // 髋 (±0.009, 0.056) 埋进髋球内部，踝 (±0.015, 0.008) 左右分开。
+  return sdCapsule(x, y, z, side * 0.009, 0.056, 0.001, side * 0.015, 0.008, 0.001, 0.0058);
 }
 function sdHuman(x, y, z) {
-  // 瘦长连体服：骨盆/腰/胸/肩/颈/头平滑并集
-  let d = sdSphere(x, y, z, 0, 0.0450, 0, 0.0140);
-  d = smin(d, sdSphere(x, y, z, 0, 0.0600, 0, 0.0130), 0.007);
-  d = smin(d, sdSphere(x, y, z, 0, 0.0780, 0, 0.0145), 0.007);
-  d = smin(d, sdEllipsoid(x, y, z, 0, 0.0870, 0, 0.0165, 0.0100, 0.0125), 0.007);
-  d = smin(d, sdSphere(x, y, z, 0, 0.0980, 0, 0.0080), 0.007);
-  d = smin(d, sdEllipsoid(x, y, z, 0, 0.1080, 0, 0.0165, 0.0170, 0.0155), 0.008);
-  d = smin(d, sdArm(x, y, z, -1), 0.0045);
-  d = smin(d, sdArm(x, y, z, 1), 0.0045);
-  d = smin(d, sdLeg(x, y, z, -1), 0.0045);
-  d = smin(d, sdLeg(x, y, z, 1), 0.0045);
+  // HFF Bob 比例：小圆头（占身高~29%）+ 水滴躯干 + 长直腿 + 直臂
+  // 躯干：肩胸宽，向下收窄到髋；肩球收窄（rx 0.019→0.015），腋下才不与手臂焊死
+  let d = sdSphere(x, y, z, 0, 0.0560, 0, 0.0135); // 髋
+  d = smin(d, sdSphere(x, y, z, 0, 0.0680, 0, 0.0150), 0.010); // 腰（胖）
+  d = smin(d, sdSphere(x, y, z, 0, 0.0800, 0, 0.0160), 0.009); // 胸
+  d = smin(d, sdEllipsoid(x, y, z, 0, 0.0880, 0, 0.0150, 0.0095, 0.0120), 0.008); // 肩（收窄）
+  // 短脖子
+  d = smin(d, sdSphere(x, y, z, 0, 0.0970, 0, 0.0075), 0.007);
+  // 头：小圆球，无脸；中心 y=0.110，半径 0.019 → 头顶 0.129
+  d = smin(d, sdSphere(x, y, z, 0, 0.1100, 0, 0.0190), 0.006);
+  // 四肢用极小平滑半径接到躯干：肩/髋起点只埋一点点，k=0.001 只留极薄橡胶圆角，
+  // 腋下保留清晰 V 形空隙，不再把四肢和身体焊成一整块。
+  d = smin(d, sdArm(x, y, z, -1), 0.001);
+  d = smin(d, sdArm(x, y, z, 1), 0.001);
+  d = smin(d, sdLeg(x, y, z, -1), 0.001);
+  d = smin(d, sdLeg(x, y, z, 1), 0.001);
   return d;
 }
 
@@ -300,12 +311,32 @@ function buildOnesieGeometry() {
     for (let i = 0; i < next.length; i++) pos.push(next[i]);
   }
 
-  const rest = Object.fromEntries(BONES.map(([n, v]) => [n, v]));
+  // 【修复】BONES 里是相对父骨骼的 local 坐标，而网格顶点是世界坐标。
+  // 权重线段必须用世界坐标，否则四肢顶点会被错误地分给 head/hips，
+  // 导致旋转手臂/腿骨骼时网格纹丝不动。这里按父子链累加得到世界坐标。
+  const PARENT = {
+    hips: null, spine: 'hips', chest: 'spine', head: 'chest',
+    shL: 'chest', elL: 'shL', haL: 'elL',
+    shR: 'chest', elR: 'shR', haR: 'elR',
+    hiL: 'hips', knL: 'hiL', anL: 'knL',
+    hiR: 'hips', knR: 'hiR', anR: 'knR',
+  };
+  const localOf = Object.fromEntries(BONES.map(([n, v]) => [n, v]));
+  const rest = {};
+  for (const [name] of BONES) {
+    let x = 0, y = 0, z = 0, cur = name;
+    while (cur) {
+      const l = localOf[cur];
+      x += l.x; y += l.y; z += l.z;
+      cur = PARENT[cur];
+    }
+    rest[name] = new THREE.Vector3(x, y, z);
+  }
   const segs = [
     [B.hips, rest.hips, rest.spine],
     [B.spine, rest.spine, rest.chest],
     [B.chest, rest.chest, rest.head],
-    [B.head, rest.head, new THREE.Vector3(0, 0.128, 0)],
+    [B.head, rest.head, new THREE.Vector3(0, 0.129, 0)],
     [B.chest, rest.chest, rest.shL],
     [B.shL, rest.shL, rest.elL],
     [B.elL, rest.elL, rest.haL],
@@ -457,6 +488,7 @@ export function createMinionRig(index) {
     trail,
     carry: null,
     state: makeState(),
+    physics: createPhysics(),
   };
 }
 
@@ -464,16 +496,24 @@ export function applyPose(rig, targets, dt) {
   const s = rig.state;
   const k = Math.min(dt, 0.04);
 
+  // 活动布娃娃：步进物理，拿到身体真翻滚角 + 张力调制后的关节倍率
+  const phys = stepPhysics(rig.physics, targets, k);
+  s._joint = jointScale(phys, targets.soft || 0);
+
   springTo(s, 'lean', targets.lean, 10, 4.5, k);
   springTo(s, 'roll', targets.roll, 10, 4.5, k);
   springTo(s, 'yaw', targets.yaw || 0, 9, 4.5, k);
   springTo(s, 'headX', targets.headX || 0, 14, 6, k);
   springTo(s, 'headZ', targets.headZ || 0, 14, 6, k);
 
-  springTo(s, 'axl', targets.axl, 20, 6.5, k);
-  springTo(s, 'axr', targets.axr, 20, 6.5, k);
-  springTo(s, 'azl', targets.azl, 18, 5.5, k);
-  springTo(s, 'azr', targets.azr, 18, 5.5, k);
+  // 四肢重力摆：空闲时摆角接管手臂/腿的朝向（软胶自然垂下 + 惯性甩动）
+  const b = phys.limbBlend || 0;
+  const L = phys.limbs;
+  const aim = (base, swing) => base * (1 - b) + swing * b;
+  springTo(s, 'axl', aim(targets.axl, L.al.x), 20, 6.5, k);
+  springTo(s, 'axr', aim(targets.axr, L.ar.x), 20, 6.5, k);
+  springTo(s, 'azl', aim(targets.azl, L.al.z), 18, 5.5, k);
+  springTo(s, 'azr', aim(targets.azr, L.ar.z), 18, 5.5, k);
   springTo(s, 'elbL', targets.elbL ?? -0.16, 22, 7, k);
   springTo(s, 'elbR', targets.elbR ?? -0.16, 22, 7, k);
 
@@ -486,10 +526,10 @@ export function applyPose(rig, targets, dt) {
     fastTo(s, 'kneeL', targets.kneeL ?? 0.08, legK);
     fastTo(s, 'kneeR', targets.kneeR ?? 0.08, legK);
   } else {
-    springTo(s, 'lxl', targets.lxl, 24, 7.5, k);
-    springTo(s, 'lxr', targets.lxr, 24, 7.5, k);
-    springTo(s, 'lzl', targets.lzl, 20, 6, k);
-    springTo(s, 'lzr', targets.lzr, 20, 6, k);
+    springTo(s, 'lxl', aim(targets.lxl, L.ll.x), 24, 7.5, k);
+    springTo(s, 'lxr', aim(targets.lxr, L.lr.x), 24, 7.5, k);
+    springTo(s, 'lzl', aim(targets.lzl, L.ll.z), 20, 6, k);
+    springTo(s, 'lzr', aim(targets.lzr, L.lr.z), 20, 6, k);
     springTo(s, 'kneeL', targets.kneeL ?? 0.08, 26, 8, k);
     springTo(s, 'kneeR', targets.kneeR ?? 0.08, 26, 8, k);
   }
@@ -497,7 +537,12 @@ export function applyPose(rig, targets, dt) {
 
   const sq = clamp(s.squash, 0.55, 1.35);
   const inv = 1 / Math.sqrt(sq);
-  rig.bodyRig.rotation.set(s.lean, s.yaw, s.roll);
+  if (phys.rolling) {
+    // 真翻滚：物理角速度积分出的角度接管身体，可连续转多圈
+    rig.bodyRig.rotation.set(phys.lean, phys.yaw, phys.roll);
+  } else {
+    rig.bodyRig.rotation.set(s.lean, s.yaw, s.roll);
+  }
   rig.bodyRig.position.y = targets.bob || 0;
   rig.bodyRig.scale.set(inv, sq, inv);
 
@@ -521,14 +566,30 @@ export function applyPose(rig, targets, dt) {
   }
 }
 
-export function attachCarry(rig) {
+/**
+ * 把被抓到的那颗陨石本体挂到小人手上——保留原来的尺寸、颜色、几何。
+ * 不再创建一个固定 0.021 的假石头（那会让所有陨石抱着时变成一样大）。
+ * @param {object} rig
+ * @param {object} fragment Fragments 的 item：{ mesh, size }
+ */
+export function attachCarry(rig, fragment = null) {
   if (rig.carry) return rig.carry;
-  const mesh = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.021, 0),
-    new THREE.MeshStandardMaterial({ color: '#8b6a4e', roughness: 0.82, flatShading: true }),
-  );
-  mesh.position.set(0, 0.068, 0.030);
-  mesh.scale.set(1, 0.92, 0.92);
+  let mesh;
+  if (fragment && fragment.mesh) {
+    // 直接复用原 mesh 的几何和材质（clone 出独立的，避免放下时 dispose 掉共享资源）
+    mesh = new THREE.Mesh(fragment.mesh.geometry, fragment.mesh.material);
+    if (fragment.mesh.scale) mesh.scale.copy(fragment.mesh.scale);
+    if (fragment.mesh.rotation) mesh.rotation.copy(fragment.mesh.rotation);
+  } else {
+    // 兜底：无碎片信息时用中等尺寸
+    mesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(1, 1),
+      new THREE.MeshStandardMaterial({ color: '#b98a63', roughness: 0.9, flatShading: true }),
+    );
+    mesh.scale.set(0.035, 0.03, 0.032);
+  }
+  // 抱在胸前：小人总高 0.13，手在 y≈0.037，石头举到胸口 y≈0.062、略向前
+  mesh.position.set(0, 0.062, 0.028);
   rig.bodyRig.add(mesh);
   rig.carry = mesh;
   return mesh;
@@ -537,13 +598,13 @@ export function attachCarry(rig) {
 export function detachCarry(rig) {
   if (!rig.carry) return;
   rig.bodyRig.remove(rig.carry);
-  rig.carry.geometry.dispose();
-  rig.carry.material.dispose();
+  // 几何/材质是复用 Fragments 的共享资源，不在这里 dispose（会破坏其它碎片）
   rig.carry = null;
 }
 
 export function resetRig(rig) {
   Object.assign(rig.state, makeState());
+  resetPhysics(rig.physics);
   rig.bodyRig.rotation.set(0, 0, 0);
   rig.bodyRig.position.y = 0;
   rig.bodyRig.scale.set(1, 1, 1);
@@ -566,7 +627,14 @@ function fastTo(state, key, target, k) {
 
 function springTo(state, key, target, stiff, damp, dt) {
   const vKey = `${key}V`;
-  state[vKey] += (target - state[key]) * stiff * dt;
-  state[vKey] *= Math.exp(-damp * dt);
+  const j = state._joint;
+  const kStiff = j ? stiff * j.stiff : stiff;
+  const kDamp = j ? damp * j.damp : damp;
+  state[vKey] += (target - state[key]) * kStiff * dt;
+  state[vKey] *= Math.exp(-kDamp * dt);
+  // 力矩伺服限幅：关节追不上目标就滞后，橡胶感来源
+  if (j && j.limit) {
+    state[vKey] = clamp(state[vKey], -j.maxVel * dt, j.maxVel * dt);
+  }
   state[key] += state[vKey] * dt;
 }

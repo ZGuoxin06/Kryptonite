@@ -1,3 +1,5 @@
+import { BRUSH } from '../core/config.js';
+
 /** DOM HUD：生态值、粘土存量、输入源、技能冷却 */
 export class Hud {
   constructor(handlers) {
@@ -11,6 +13,18 @@ export class Hud {
     this.skillButtons = new Map();
     this.brushVal = document.querySelector('#brush-val');
     this.brushDot = document.querySelector('#brush-dot');
+    this.brushRange = document.querySelector('#brush-range');
+
+    // 力感评级浮标：自注入，避免改 index.html；只在手机/带评级的命中时出现
+    this.gradeEl = document.createElement('div');
+    this.gradeEl.id = 'force-grade';
+    this.gradeEl.style.cssText =
+      'position:fixed;right:24px;top:86px;z-index:45;pointer-events:none;opacity:0;' +
+      'padding:7px 12px;border:1px solid currentColor;border-radius:8px;background:rgba(7,10,16,.82);' +
+      'font:700 13px/1.2 Consolas,monospace;letter-spacing:.08em;transition:opacity .18s ease,transform .18s ease;' +
+      'transform:translateY(-6px);backdrop-filter:blur(6px);';
+    document.body.appendChild(this.gradeEl);
+    this.gradeTimer = 0;
 
     document.querySelectorAll('.skill').forEach((btn) => {
       const skill = btn.dataset.skill;
@@ -31,11 +45,14 @@ export class Hud {
       });
     }
 
-    // 笔刷范围：按钮 / 滚轮 / [ ] 键最终都走同一个 onBrush(delta)
-    const brushDown = document.querySelector('#btn-brush-down');
-    const brushUp = document.querySelector('#btn-brush-up');
-    if (brushDown) brushDown.addEventListener('click', () => handlers.onBrush(-0.015));
-    if (brushUp) brushUp.addEventListener('click', () => handlers.onBrush(0.015));
+    // 笔刷范围：HUD 滑块 / 滚轮 / [ ] 键最终都走 Game.setBrush，钳制与同步只有一处
+    if (this.brushRange) {
+      this.brushRange.min = String(BRUSH.min);
+      this.brushRange.max = String(BRUSH.max);
+      this.brushRange.step = String(BRUSH.sliderStep);
+      this.brushRange.value = String(BRUSH.angle);
+      this.brushRange.addEventListener('input', () => handlers.onBrushSet?.(Number(this.brushRange.value)));
+    }
 
     document.querySelector('#btn-input').addEventListener('click', handlers.onInputCycle);
     document.querySelector('#btn-reset').addEventListener('click', handlers.onReset);
@@ -44,12 +61,28 @@ export class Hud {
   setBrush(angle) {
     const a = Number(angle);
     if (this.brushVal) this.brushVal.textContent = a.toFixed(3);
+    // 键盘 / 滚轮改动笔刷时滑块也跟着走（程序赋值不会触发 input 事件）
+    if (this.brushRange && Number(this.brushRange.value) !== a) this.brushRange.value = String(a);
     // HUD 小圆点同步缩放，即使指针不在星球上也能看到当前笔刷尺寸
     if (this.brushDot) {
       const size = 8 + (a / 0.32) * 20;
       this.brushDot.style.width = `${size}px`;
       this.brushDot.style.height = `${size}px`;
     }
+  }
+
+  /** 手机力感评级：C/B/A/S/SS/SSS + 本击笔刷/深度倍率 */
+  setGrade(grade, force, depth) {
+    if (!this.gradeEl) return;
+    this.gradeEl.textContent = `${grade.id} · ${grade.name}  |  力感 ${Math.round(force * 100)}%  |  深度 ×${depth.toFixed(2)}`;
+    this.gradeEl.style.color = grade.color;
+    this.gradeEl.style.opacity = '1';
+    this.gradeEl.style.transform = 'translateY(0)';
+    window.clearTimeout(this.gradeTimer);
+    this.gradeTimer = window.setTimeout(() => {
+      this.gradeEl.style.opacity = '0';
+      this.gradeEl.style.transform = 'translateY(-6px)';
+    }, 1250);
   }
 
   setEco(value) {

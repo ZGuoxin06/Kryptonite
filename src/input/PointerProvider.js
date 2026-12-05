@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BRUSH, PLANET_RADIUS, SQUEEZE, STRETCH, STACK_INTERVAL } from '../core/config.js';
+import { PLANET_RADIUS, SQUEEZE, STRETCH, STACK_INTERVAL } from '../core/config.js';
 
 /**
  * 键鼠 / 触屏通道。
@@ -52,6 +52,12 @@ export class PointerProvider {
     const p = this.pick();
     if (p) return p.normalize();
     return this.camera.position.clone().normalize().negate();
+  }
+
+  /** 指针真正落在球面上的方向；没有命中球体时返回 null（爆炸类技能要求有球体才生效） */
+  aimDir() {
+    const p = this.pick();
+    return p ? p.normalize() : null;
   }
 
   onDown = (e) => {
@@ -135,12 +141,6 @@ export class PointerProvider {
 
   onWheel = (e) => {
     e.preventDefault();
-    // Shift+滚轮调笔刷范围，普通滚轮仍是镜头缩放
-    if (e.shiftKey) {
-      const delta = Math.sign(e.deltaY) * (BRUSH.step * 2);
-      this.handlers.onBrush(delta);
-      return;
-    }
     this.rig.zoom(e.deltaY);
   };
 
@@ -149,15 +149,10 @@ export class PointerProvider {
   };
 
   onKey = (e) => {
-    if (e.key === '[') {
-      e.preventDefault();
-      this.handlers.onBrush(-BRUSH.step);
-    } else if (e.key === ']') {
-      e.preventDefault();
-      this.handlers.onBrush(BRUSH.step);
-    } else if (e.key === '1') this.handlers.onSkill('punch', this.pointerDir());
+    if (e.key === '1') this.handlers.onSkill('punch', this.pointerDir());
     else if (e.key === '2') this.handlers.onSkill('slash', this.pointerDir());
-    else if (e.key === '3') this.handlers.onSkill('boom', this.pointerDir());
+    // 爆炸必须落在球体上：指针没打到球面就不触发
+    else if (e.key === '3') this.handlers.onSkill('boom', this.aimDir());
   };
 
   /**

@@ -1,18 +1,19 @@
-import { CameraSwingTracker } from './camera-gesture.js';
+import { HandGestureTracker, fistScore, palmInfo } from './camera-gesture.js';
 import { CameraPanel } from '../ui/CameraPanel.js';
 
 /**
- * 桌面摄像头体感：getUserMedia + MediaPipe Pose Landmarker Lite（本地 vendor）。
- * 双腕轨迹 → camera-gesture.js 分类出 skill/power → game.cast()，
- * 与手机桥走同一条技能/伤害管线（冷却、impact 事件、HUD 都复用）。
+ * 桌面摄像头体感（任务 B）：getUserMedia + MediaPipe Hand Landmarker（本地 vendor）。
  *
- * 只在用户点「开启摄像头」后请求权限和加载模型；模型与 wasm 全部走
- * vendor/mediapipe/ 静态文件（离线可用、无 CDN 运行时依赖）。
+ * 只保留两招：
+ *   ① 握拳保持 ~200ms → boom（爆炸）
+ *   ② 拳/掌朝镜头推近（z 变小 + 手掌变大）→ punch（打裂星球），推速 → 力度
+ * 摄像头端的斩击/回收映射已删除；手机 swing.js 不受影响。
+ *
+ * 与手机桥走同一条 cast → SkillSystem → impact 管线（冷却、震屏、HUD、任务 A 特效都复用）。
+ * 只在用户点「开启摄像头」后请求权限和加载模型；模型与 wasm 全部走 vendor 静态文件。
  */
 
-const WRIST = { left: 15, right: 16 };
-const SHOULDER = { left: 11, right: 12 };
-const SECURE_HINT = '摄像头体感需要 HTTPS 打开本页';
+const SECURE_HINT = '摄像头需要 HTTPS：点下方链接，证书页选“高级 → 继续前往”';
 
 function cameraErrorMessage(err) {
   const name = err && err.name;
@@ -29,15 +30,17 @@ export class CameraMotion {
   constructor(game) {
     this.game = game;
     this.panel = new CameraPanel({ onToggle: () => this.toggle() });
-    this.tracker = new CameraSwingTracker();
+    this.tracker = new HandGestureTracker();
     this.landmarker = null;
     this.stream = null;
     this.raf = 0;
     this.running = false;
     this.loading = false;
     this.lastDetect = 0;
-    this.lastPoseAt = 0;
-    this.noPoseNoted = false;
+    this.lastHandAt = 0;
+    this.noHandNoted = false;
+    this.seenIds = new Set();
+    this.lastDebug = 0;
   }
 
   async toggle() {
@@ -67,7 +70,7 @@ export class CameraMotion {
       const url = await this.secureUrl();
       this.panel.open();
       this.panel.fail(SECURE_HINT, url);
-      this.game.hud.setHint('摄像头体感需要 HTTPS：用 https://…:5174 打开本页');
+      this.game.hud.setHint('摄像头需要 HTTPS：用 https://…:5174 打开，或在本机用 localhost:5173');
       return;
     }
 
@@ -75,7 +78,7 @@ export class CameraMotion {
     this.panel.open();
     this.panel.setBusy(true);
     this.panel.setNote(null);
-    this.panel.setState('姿态模型加载中…', 'warn');
+    this.panel.setState('手势模型加载中…', 'warn');
 
     let landmarker = null;
     try {
@@ -84,7 +87,7 @@ export class CameraMotion {
       console.error('[camera] 模型加载失败', err);
       this.loading = false;
       this.panel.setBusy(false);
-      this.panel.fail(`姿态模型加载失败：${(err && err.message) || err}`);
+      this.panel.fail(`手势模型加载失败：${(err && err.message) || err}`);
       return;
     }
 
@@ -107,28 +110,31 @@ export class CameraMotion {
     this.stream = stream;
     this.loading = false;
     this.tracker.reset();
-    this.lastPoseAt = 0;
-    this.noPoseNoted = false;
+    this.seenIds.clear();
+    this.lastHandAt = 0;
+    this.enableAt = performance.now();
+    this.noHandNoted = false;
     await this.panel.attach(stream);
     this.running = true;
     this.panel.setRunning(true);
-    this.panel.setState('已开启 · 站到画面里挥动手臂', 'ok');
+    this.panel.setState('已开启 · 握拳 0.2 秒 = 炸 · 推拳 = 打裂', 'ok');
+    this.panel.setGestureDebug('检测中…');
     this.game.hud.setSource('摄像头体感', true);
-    this.game.hud.setHint('摄像头体感已开启：推 = 拳 · 横/竖 = 斩 · 回收 = 爆');
+    this.game.hud.setHint('摄像头体感已开启：握拳保持 0.2 秒 = 炸开 · 拳面朝镜头推 = 打裂');
     this.loop();
   }
 
   async loadModel() {
     const vision = await import('../../vendor/mediapipe/vision_bundle.mjs');
     const wasmPath = new URL('../../vendor/mediapipe/wasm', import.meta.url).href;
-    const modelPath = new URL('../../vendor/mediapipe/pose_landmarker_lite.task', import.meta.url).href;
+    const modelPath = new URL('../../vendor/mediapipe/hand_landmarker.task', import.meta.url).href;
     const fileset = await vision.FilesetResolver.forVisionTasks(wasmPath);
-    return vision.PoseLandmarker.createFromOptions(fileset, {
+    return vision.HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' },
       runningMode: 'VIDEO',
-      numPoses: 1,
-      minPoseDetectionConfidence: 0.5,
-      minPosePresenceConfidence: 0.5,
+      numHands: 2,
+      minHandDetectionConfidence: 0.5,
+      minHandPresenceConfidence: 0.5,
       minTrackingConfidence: 0.5,
     });
   }
@@ -151,36 +157,68 @@ export class CameraMotion {
       return; // 偶发解码/时间戳问题，下一帧再试
     }
 
-    const lms = result && result.landmarks && result.landmarks[0];
-    if (!lms) {
-      if (now - (this.lastPoseAt || now) > 1800 && !this.noPoseNoted) {
-        this.noPoseNoted = true;
-        this.panel.setState('已开启 · 未检测到人，请站到画面里', 'warn');
+    const hands = (result && result.landmarks) || [];
+    if (hands.length === 0) {
+      if (now - (this.lastHandAt || this.enableAt || now) > 1800 && !this.noHandNoted) {
+        this.noHandNoted = true;
+        this.panel.setState('已开启 · 未检测到手，请把手伸进画面', 'warn');
+        this.panel.setGestureDebug('未检测到手');
       }
       this.tracker.reset();
+      this.seenIds.clear();
       return;
     }
 
-    if (this.noPoseNoted) {
-      this.noPoseNoted = false;
-      this.panel.setState('已开启 · 挥动手臂出招', 'ok');
+    if (this.noHandNoted) {
+      this.noHandNoted = false;
+      this.panel.setState('已开启 · 握拳 0.2 秒 = 炸 · 推拳 = 打裂', 'ok');
     }
-    this.lastPoseAt = now;
+    this.lastHandAt = now;
 
-    const move = this.feed(lms, now);
-    if (move) this.fire(move);
+    const events = this.feed(hands, result.handedness, now);
+    for (const ev of events) this.fire(ev);
+
+    // 调试读数：几根手指蜷曲 / 手掌大小，便于确认识别状态
+    if (now - this.lastDebug > 120) {
+      this.lastDebug = now;
+      const parts = hands.slice(0, 2).map((lms, i) => {
+        const palm = palmInfo(lms);
+        const size = palm ? (palm.size * 100).toFixed(0) : '-';
+        return `手${i + 1} ${fistScore(lms)}/4指 ${size}`;
+      });
+      this.panel.setGestureDebug(parts.join(' · '));
+    }
   };
 
-  feed(lms, now) {
-    const left = this.tracker.push('left', now, lms[WRIST.left], lms[SHOULDER.left]);
-    const right = this.tracker.push('right', now, lms[WRIST.right], lms[SHOULDER.right]);
-    if (left && right) return left.speed >= right.speed ? left : right;
-    return left || right;
+  feed(hands, handedness, now) {
+    const events = [];
+    const present = new Set();
+    for (let i = 0; i < hands.length; i += 1) {
+      // 用序号做 id，避免 handedness 标签抖动导致状态被重置
+      const id = `h${i}`;
+      present.add(id);
+      const ev = this.tracker.push(id, now, hands[i]);
+      if (ev) events.push(ev);
+    }
+    for (const id of [...this.seenIds]) {
+      if (!present.has(id)) this.tracker.drop(id);
+    }
+    this.seenIds = present;
+    return events;
   }
 
   fire(move) {
-    // 与键鼠 / 手机一致：瞄准当前指针方向（没打中星球则朝相机前方）
-    this.game.cast(move.skill, this.game.pointer.pointerDir(), move.power);
+    const boom = move.skill === 'boom';
+    // 爆炸只打在有球体的地方：以屏幕中心射线命中球面为准；球体不在画面里就不炸。
+    // 没有指针的摄像头通道不能用 pointerDir（它在未命中时会回退成相机朝向，造成“无球体也爆炸”）。
+    const dir = boom ? this.game.centerAimDir() : this.game.pointer.pointerDir();
+    if (boom && !dir) {
+      this.panel.setGestureDebug('没对准星球 · 这次不炸');
+      return;
+    }
+    // 与键鼠 / 手机一致：走同一条 cast → SkillSystem → impact 管线。
+    // 爆炸由手势自身节流，忽略技能冷却，确保“识别到就一定有反应”。
+    this.game.cast(move.skill, dir, move.power, boom);
     this.panel.showMove(move);
   }
 
@@ -201,8 +239,10 @@ export class CameraMotion {
     }
     this.landmarker = null;
     this.tracker.reset();
+    this.seenIds.clear();
     this.panel.detach();
     this.panel.setRunning(false);
+    this.panel.setGestureDebug('—');
     this.panel.setState(text);
     this.game.hud.setSource('键鼠', true);
   }

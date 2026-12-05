@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 152">
+  <defs>
+    <filter id="r" x="-15%" y="-15%" width="130%" height="130%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035 0.05" numOctaves="2" seed="7" result="n" />
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="3.5" xChannelSelector="R" yChannelSelector="G" />
+    </filter>
+  </defs>
+  <g filter="url(#r)">
+    <path d="M52 114 q-3 18 1 29 l15 -1 q3 -13 -1 -28z" fill="#9a6b45" stroke="#6b452c" stroke-width="3.5" stroke-linejoin="round" />
+    <path d="M58 145 l-8 5 M62 145 l6 5 M67 142 l8 4" fill="none" stroke="#6b452c" stroke-width="2.5" stroke-linecap="round" />
+    <path d="M60 16 C86 12 106 32 103 58 C100 84 83 106 58 103 C33 100 15 82 17 55 C19 31 38 20 60 16 Z" fill="#7fbf6a" stroke="#3f6b3a" stroke-width="4" stroke-linejoin="round" />
+    <path d="M30 64 C24 48 37 32 55 30 C74 28 88 41 87 59" fill="none" stroke="#a6d994" stroke-width="6" stroke-linecap="round" opacity="0.8" />
+    <path d="M32 46 q9 -7 19 -5 M71 37 q9 2 13 11 M36 88 q9 5 19 4" fill="none" stroke="#5f9f52" stroke-width="3" stroke-linecap="round" opacity="0.65" />
+    <circle cx="42" cy="48" r="11" fill="#f2b64a" stroke="#c98a2e" stroke-width="3" />
+    <circle cx="79" cy="39" r="9" fill="#f2b64a" stroke="#c98a2e" stroke-width="3" />
+    <circle cx="68" cy="82" r="10" fill="#f2b64a" stroke="#c98a2e" stroke-width="3" />
+    <path d="M42 39 q2 -4 6 -4 M79 31 q2 -3 5 -3" stroke="#fff3c4" stroke-width="2.5" stroke-linecap="round" fill="none" />
+    <circle cx="33" cy="73" r="2" fill="#5f9f52" />
+    <circle cx="85" cy="67" r="2.2" fill="#5f9f52" />
+  </g>
+</svg>

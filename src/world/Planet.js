@@ -237,7 +237,13 @@ export class Planet {
     };
     worker.onmessageerror = () => this._disableWorker('message decode error');
     const dirs = this.dirs.slice(); // 一次性拷贝；之后只同步高度增量
-    worker.postMessage({ type: 'init', P: this.P, dirs }, [dirs.buffer]);
+    // 初始高度必须一起下发，否则 Worker 侧高度镜像全是 0，
+    // 任何一次增量重建都会把没被 deform 过的顶点算成“基准球面”，看起来像被抹平重置。
+    const heights = this.heights.slice();
+    worker.postMessage(
+      { type: 'init', P: this.P, dirs, heights },
+      [dirs.buffer, heights.buffer],
+    );
     this._worker = worker;
     this._workerMode = 'worker';
   }

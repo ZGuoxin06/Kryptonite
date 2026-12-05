@@ -49,46 +49,83 @@ export function poseFor(m) {
   let walking = false;
 
   if (m.state === 'ragdoll') {
-    // 被击飞：整个身体大幅翻滚 + 四肢乱甩；flail 由 MinionSystem.tickRagdoll 积分
+    // 软趴趴：身体翻滚为主动量，四肢是被带着甩的"被动摆"——
+    // 相位滞后 + 频率略低于身体 + 幅度随 slack 衰减，越躺越瘫。
     m.pose = 'ragdoll';
-    const t = (m.rag.flail || 0) + m.phase * 0.6;
-    lean = Math.sin(seed) * 1.15 + Math.sin(t * 1.9 + seed) * 0.55;
-    roll = Math.cos(seed * 1.3) * 0.95 + Math.cos(t * 1.5 + seed * 0.7) * 0.55;
+    // 四肢相位由身体真实角速度驱动（MinionPhysics.flailPhase），
+    // 身体翻得越凶四肢甩得越乱；rag.flail 只留作随机相位差，避免全员同步
+    const spinPhase = m.rig?.physics?.flailPhase || 0;
+    const t = spinPhase + (m.rag.flail || 0);
+    const slack = clamp(m.rag.slack || 0, 0, 1); // 0 紧绷乱甩 → 1 瘫软
+    const amp = 1 - 0.55 * slack; // 瘫软后摆幅收敛
+    const slow = 0.72 + 0.2 * slack; // 四肢比身体慢半拍，软感来源
+    const lag = 0.55 + 0.45 * slack; // 相位滞后随时间加深
+    const bodyLean = Math.sin(seed) * 1.15 + Math.sin(t * 1.9 + seed) * 0.55;
+    const bodyRoll = Math.cos(seed * 1.3) * 0.95 + Math.cos(t * 1.5 + seed * 0.7) * 0.55;
+    lean = bodyLean;
+    roll = bodyRoll;
     yaw = Math.sin(t * 1.1 + seed) * 0.45;
-    headX = Math.sin(t * 2.3 + seed) * 0.65;
-    headZ = Math.cos(t * 1.8 + seed) * 0.55;
-    axl = -0.7 + Math.sin(t * 3.4 + seed) * 1.05;
-    axr = -0.7 + Math.cos(t * 3.1 + seed * 1.7) * 1.05;
-    azl = -0.75 - Math.sin(t * 2.5 + seed) * 0.75;
-    azr = 0.75 + Math.cos(t * 2.7 + seed) * 0.75;
-    elbL = -0.35 + Math.sin(t * 4.2 + seed) * 0.9;
-    elbR = -0.35 + Math.cos(t * 4.6 + seed) * 0.9;
-    lxl = 0.55 + Math.sin(t * 3.2 + seed * 0.9) * 0.95;
-    lxr = 0.55 + Math.cos(t * 3.6 + seed * 1.2) * 0.95;
-    lzl = -0.35 - Math.sin(t * 2.2 + seed) * 0.65;
-    lzr = 0.35 + Math.cos(t * 2.4 + seed) * 0.65;
-    kneeL = 0.35 + Math.sin(t * 4.1 + seed) * 0.75;
-    kneeR = 0.35 + Math.cos(t * 4.4 + seed) * 0.75;
-    squash = 0.9 + Math.sin(t * 5.2 + seed) * 0.12;
+    // 头：跟身体但滞后，瘫软后垂下
+    headX = Math.sin(t * 2.3 * slow - lag + seed) * 0.7 * amp + 0.12 * slack;
+    headZ = Math.cos(t * 1.8 * slow - lag + seed) * 0.6 * amp;
+    // 双臂：被翻滚带着甩，左右反相、幅度递减
+    axl = -0.7 + Math.sin(t * 3.4 * slow - lag + seed) * 1.15 * amp;
+    axr = -0.7 + Math.cos(t * 3.1 * slow - lag + seed * 1.7) * 1.15 * amp;
+    azl = -0.75 - Math.sin(t * 2.5 * slow - lag + seed) * 0.85 * amp;
+    azr = 0.75 + Math.cos(t * 2.7 * slow - lag + seed) * 0.85 * amp;
+    elbL = -0.32 + Math.sin(t * 4.2 * slow - lag + seed) * 1.0 * amp;
+    elbR = -0.32 + Math.cos(t * 4.6 * slow - lag + seed) * 1.0 * amp;
+    // 双腿：比手臂更慢更重，瘫软后自然摊开
+    lxl = 0.45 + Math.sin(t * 2.6 * slow - lag * 0.7 + seed * 0.9) * 1.05 * amp;
+    lxr = 0.45 + Math.cos(t * 2.9 * slow - lag * 0.7 + seed * 1.2) * 1.05 * amp;
+    lzl = -0.32 - Math.sin(t * 1.9 * slow + seed) * 0.72 * amp;
+    lzr = 0.32 + Math.cos(t * 2.1 * slow + seed) * 0.72 * amp;
+    kneeL = 0.35 + Math.sin(t * 3.4 * slow - lag + seed) * 0.85 * amp;
+    kneeR = 0.35 + Math.cos(t * 3.7 * slow - lag + seed) * 0.85 * amp;
+    squash = 0.92 + Math.sin(t * 4.4 * slow + seed) * 0.12 * amp;
   } else if (m.state === 'getup') {
-    // 爬起：放慢到 0.9s，缓入缓出；保留撑地感
+    // 摔落后起立：先摊在地上（身体前趴、四肢摊开），再撑手屈膝把自己顶起来。
+    // 三段：0–0.35 仍趴着；0.35–0.75 撑手起身；0.75–1 站直拍拍灰。
     m.pose = 'getup';
     const k = clamp(1 - (m.timer || 0) / MINION_RAGDOLL.getup, 0, 1);
     const e = k * k * (3 - 2 * k);
-    lean = 0.42 * (1 - e) + 0.03;
-    roll = 0.28 * (1 - e);
-    headX = 0.38 * (1 - e);
-    axl = -0.9 * (1 - e);
-    axr = -0.9 * (1 - e);
-    azl = -0.9 - 0.2 * e;
-    azr = 0.9 + 0.2 * e;
-    elbL = -0.55 + 0.2 * e;
-    elbR = -0.55 + 0.2 * e;
-    lxl = 0.35 * (1 - e);
-    lxr = 0.35 * (1 - e);
-    kneeL = 0.7 * (1 - e) + 0.08;
-    kneeR = 0.7 * (1 - e) + 0.08;
-    squash = 0.9 + 0.1 * e;
+    const prone = 1 - clamp(k / 0.45, 0, 1); // 前期趴地权重
+    lean = 0.95 * prone + 0.35 * (1 - e) + 0.03; // 前趴很深 → 慢慢直起
+    roll = 0.3 * prone * Math.sign(Math.sin(seed));
+    headX = 0.55 * prone + 0.15 * (1 - e);
+    // 趴地时手臂向两侧摊开撑地，起身时收回身侧
+    axl = -1.1 * prone - 0.5 * (1 - e);
+    axr = -1.1 * prone - 0.5 * (1 - e);
+    azl = -1.25 * prone - 0.3;
+    azr = 1.25 * prone + 0.3;
+    elbL = -0.35 - 0.3 * prone;
+    elbR = -0.35 - 0.3 * prone;
+    // 腿：趴地时摊平，起身时屈膝撑起
+    lxl = 0.7 * prone;
+    lxr = 0.7 * prone;
+    lzl = -0.5 * prone - 0.055;
+    lzr = 0.5 * prone + 0.055;
+    kneeL = 0.95 * prone + 0.35 * (1 - e) + 0.08;
+    kneeR = 0.95 * prone + 0.35 * (1 - e) + 0.08;
+    // 趴着时压扁贴地，起身时弹回（末尾轻轻一弹像拍掉灰）
+    squash = 0.78 + 0.22 * e + Math.sin(k * Math.PI) * 0.04;
+  } else if (m.placeTimer > 0 && !m.air.active) {
+    // 放置动作：蹲下把石头往前送 → 松手 → 起身。约 0.45s。
+    m.pose = 'place';
+    const k = clamp(1 - m.placeTimer / 0.45, 0, 1); // 0 开始 → 1 结束
+    const dip = Math.sin(k * Math.PI); // 中段蹲得最深
+    lean = 0.1 + dip * 0.45; // 身体前倾下蹲
+    roll = Math.sin(p * 2) * 0.05;
+    headX = 0.18 + dip * 0.2;
+    // 双手前伸放下：从胸前 ax≈-1.28 推到前方 ax≈-1.9
+    axl = axr = -1.35 - dip * 0.5;
+    azl = -0.30;
+    azr = 0.30;
+    elbL = elbR = -0.9 + dip * 0.55; // 伸直手臂把石头送出
+    lxl = 0;
+    lxr = 0;
+    kneeL = kneeR = 0.12 + dip * 0.55; // 屈膝下蹲
+    squash = 0.94 - dip * 0.08;
   } else if (m.air.active && !m.carry) {
     // 太空飞行（空手）：四肢飘散、身体后仰；速度越快整只被拉长一点
     m.pose = 'flight';
@@ -174,40 +211,56 @@ export function poseFor(m) {
       m.pose = 'walk';
       const s = Math.sin(wp);
       const c = Math.cos(wp);
-      lean = 0.1;
-      roll = c * 0.12;
-      headX = -0.03;
-      headZ = -c * 0.06;
-      axl = s * 0.8;
-      axr = -s * 0.8;
-      azl = -0.26;
-      azr = 0.26;
-      elbL = -0.2 - Math.max(0, s) * 0.35;
-      elbR = -0.2 - Math.max(0, -s) * 0.35;
-      lxl = -s * 1.05;
-      lxr = s * 1.05;
-      kneeL = 0.1 + Math.max(0, s) * 0.65;
-      kneeR = 0.1 + Math.max(0, -s) * 0.65;
-      squash = 1 + Math.abs(s) * 0.035;
-      bob = 0.0045 * Math.abs(c);
+      // HFF 步态：重心随步子左右倾倒（roll 滞后于腿），身体略前倾，
+      // 手臂被动反相摆、肘部随惯性弯，膝盖在抬腿时收、落地脚蹬直。
+      lean = 0.12 + Math.abs(c) * 0.03;
+      roll = c * 0.17;
+      yaw = Math.sin(wp) * 0.05;
+      headX = -0.02;
+      headZ = -c * 0.1; // 头反向稳住，像站着不稳的胖娃娃
+      // 手臂松软垂着、被身体带得小幅反相摆（不再大幅机械摆臂）
+      const armSwing = Math.sin(wp - 0.5);
+      axl = 0.06 + armSwing * 0.42;
+      axr = 0.06 - armSwing * 0.42;
+      azl = -0.16 - Math.max(0, armSwing) * 0.08;
+      azr = 0.16 + Math.max(0, -armSwing) * 0.08;
+      elbL = -0.12 - Math.max(0, armSwing) * 0.22;
+      elbR = -0.12 - Math.max(0, -armSwing) * 0.22;
+      lxl = -s * 1.1;
+      lxr = s * 1.1;
+      // 抬腿时屈膝、支撑腿蹬直；落地瞬间轻微压缩（squash）
+      kneeL = 0.1 + Math.max(0, s) * 0.8;
+      kneeR = 0.1 + Math.max(0, -s) * 0.8;
+      squash = 1 + Math.abs(c) * 0.05 - 0.03;
+      bob = 0.0045 * Math.abs(c) + 0.001 * Math.abs(s);
     } else {
+      // HFF 风格站姿：明显"活着"——缓慢重心左右转移、呼吸起伏、
+      // 头四处张望、手臂自然松垂轻摆。多频率叠加避免机械感。
       m.pose = 'idle';
-      const b = Math.sin(p * 2.0);
-      const b2 = Math.sin(p * 1.1);
-      lean = 0.03 + b * 0.018;
-      roll = b2 * 0.045;
-      headX = Math.sin(p * 1.5) * 0.035;
-      headZ = Math.sin(p * 1.0) * 0.03;
-      axl = Math.sin(p * 1.6) * 0.06;
-      axr = -axl;
-      elbL = -0.16 + Math.sin(p * 1.5) * 0.04;
-      elbR = -0.16 - Math.sin(p * 1.5) * 0.04;
-      lxl = Math.sin(p * 1.35) * 0.03;
-      lxr = -lxl;
-      kneeL = 0.08 + b * 0.015;
-      kneeR = 0.08 - b * 0.015;
-      squash = 1 + b * 0.016;
-      bob = 0.0012 + Math.max(0, b) * 0.0012;
+      const breath = Math.sin(p * 2.4);          // 呼吸
+      const sway = Math.sin(p * 0.85);           // 重心左右移（慢）
+      const sway2 = Math.sin(p * 0.85 + 1.1);    // 重心相位差
+      const look = Math.sin(p * 0.63 + 0.4);     // 头左右张望（更慢）
+      const fidget = Math.sin(p * 1.9 + 1.3);    // 小动作
+      lean = 0.05 + breath * 0.035 + Math.abs(sway) * 0.03;
+      roll = sway * 0.14 + sway2 * 0.035;
+      yaw = look * 0.13;
+      headX = -0.04 + breath * 0.06 + fidget * 0.03;
+      headZ = look * 0.16 + sway2 * 0.04;
+      // 手臂松垂，随重心轻微反向摆（比原来大 3 倍）
+      axl = 0.12 + sway * 0.18 + fidget * 0.05;
+      axr = 0.12 - sway * 0.18 - fidget * 0.05;
+      azl = -0.34 + Math.sin(p * 1.1) * 0.06;
+      azr = 0.34 - Math.sin(p * 1.1 + 0.5) * 0.06;
+      elbL = -0.22 + fidget * 0.08;
+      elbR = -0.22 - fidget * 0.08;
+      // 膝盖随重心微屈，脚像在原地踩来踩去
+      lxl = sway * 0.07;
+      lxr = -sway * 0.07;
+      kneeL = 0.1 + Math.max(0, sway) * 0.1;
+      kneeR = 0.1 + Math.max(0, -sway) * 0.1;
+      squash = 1 + breath * 0.045;
+      bob = 0.0015 + Math.abs(breath) * 0.0022;
     }
   }
 
@@ -227,12 +280,21 @@ export function poseFor(m) {
 
   if (m.squashHold > 0) squash = Math.min(squash, 0.72);
 
+  // 软度：ragdoll 全软，getup 半软（撑地爬起带余晃），其余为 0 走原弹簧
+  const soft = m.state === 'ragdoll' ? 1 : m.state === 'getup' ? 0.45 : 0;
+
   return {
     lean, roll, yaw, headX, headZ,
     axl, axr, azl, azr, elbL, elbR,
     lxl, lxr, lzl, lzr, kneeL, kneeR,
     squash, bob,
     walking,
+    soft,
+    // 给物理层读取的状态信息
+    state: m.state,
+    carrying: !!m.carry,
+    ragSlack: m.rag.slack || 0,
+    stateTimer: m.timer || 0,
     flying: m.air.active,
     speed: m.air.active ? m.air.vel.length() : 0,
   };

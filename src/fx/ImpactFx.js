@@ -287,6 +287,9 @@ const SPLASH_POOL = 220;
 const DUST_POOL = 14;
 const FLASH_POOL = 2;
 const HOT_WAVE_POOL = 6;
+const ARC_POOL = 8;      // 斩击刀光（双弧 × 多次命中）
+const SPOKE_POOL = 5;    // 拳击放射状冲击刺
+const SHELL_POOL = 5;    // 爆炸立体冲击壳
 
 export class ImpactFx {
   constructor(parent, planet) {
@@ -311,6 +314,7 @@ export class ImpactFx {
     this._t1 = new THREE.Vector3();
     this._t2 = new THREE.Vector3();
     this._q = new THREE.Quaternion();
+    this._q2 = new THREE.Quaternion();
     this._e = new THREE.Euler();
     this._m = new THREE.Matrix4();
     this._s = new THREE.Vector3();
@@ -358,6 +362,7 @@ export class ImpactFx {
     this._buildFireLight();
     this._buildScreenFlash();
     this._buildRimRocks();
+    this._buildAttackShapes();
     this.time = 0;
   }
 
@@ -525,6 +530,170 @@ export class ImpactFx {
     }
   }
 
+  /* ---------------- 具象化攻击形状：刀光 / 冲击刺 / 爆炸壳 ---------------- */
+
+  /**
+   * 三种攻击各自有可辨认的形状：
+   *   slash → 沿刀痕方向的亮弧（双刃 + 残影）
+   *   punch → 地表放射状冲击刺（像被锤出的星芒）
+   *   boom  → 立体膨胀的冲击壳（不再只有平面圆环）
+   * 全部走池化 + 加法混合，随力感倍率 boost 放大。
+   */
+  _buildAttackShapes() {
+    const arcGeo = new THREE.RingGeometry(0.84, 1, 56, 1, -0.62, 1.24);
+    this.arcs = [];
+    for (let i = 0; i < ARC_POOL; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(arcGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 7;
+      this.root.add(mesh);
+      this.arcs.push({ mesh, mat, age: 0, life: 0.3, from: 1, to: 2, peak: 0.9, active: false });
+    }
+
+    const pts = [];
+    const spokes = 14;
+    for (let i = 0; i < spokes; i += 1) {
+      const a = (i / spokes) * TAU;
+      pts.push(0, 0, 0, Math.cos(a) * 0.95, Math.sin(a) * 0.95, 0);
+    }
+    const spokeGeo = new THREE.BufferGeometry();
+    spokeGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    this.spokes = [];
+    for (let i = 0; i < SPOKE_POOL; i += 1) {
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xffe0b0,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.LineSegments(spokeGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 7;
+      this.root.add(mesh);
+      this.spokes.push({ mesh, mat, age: 0, life: 0.25, from: 1, to: 2, peak: 0.85, active: false });
+    }
+
+    const shellGeo = new THREE.IcosahedronGeometry(1, 2);
+    this.shells = [];
+    for (let i = 0; i < SHELL_POOL; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xffb877,
+        transparent: true,
+        opacity: 0,
+        wireframe: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const mesh = new THREE.Mesh(shellGeo, mat);
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 7;
+      this.root.add(mesh);
+      this.shells.push({ mesh, mat, age: 0, life: 0.45, from: 0.4, to: 2, peak: 0.7, active: false });
+    }
+  }
+
+  /** 亮弧：roll 让弧线中心对齐 axis，flip 出另一侧的残影 */
+  _spawnArc(center, axis, h, size, colorHex, opts = {}) {
+    const pool = this.arcs;
+    let slot = pool.findIndex((p) => !p.active);
+    if (slot < 0) slot = 0;
+    const p = pool[slot];
+    const q = new THREE.Quaternion().setFromUnitVectors(this._zAxis, center);
+    this._q2.copy(q).invert();
+    const local = this._v2.copy(axis).applyQuaternion(this._q2);
+    const roll = Math.atan2(local.y, local.x) + (opts.flip ? Math.PI : 0) + (opts.roll || 0);
+    p.mesh.quaternion.copy(q);
+    p.mesh.rotateZ(roll);
+    p.mesh.position.copy(center).multiplyScalar(PLANET_RADIUS + h + 0.07 * WORLD_SCALE);
+    p.from = size * (opts.from ?? 0.62) * WORLD_SCALE;
+    p.to = size * (opts.to ?? 1.18) * WORLD_SCALE;
+    p.peak = opts.peak ?? 0.9;
+    p.life = opts.life ?? 0.3;
+    p.mat.color.setHex(colorHex);
+    p.mat.opacity = p.peak;
+    p.mesh.scale.setScalar(p.from);
+    p.mesh.visible = true;
+    p.age = 0;
+    p.active = true;
+  }
+
+  /** 拳击星芒：贴地放射线，朝镜头外撑开 */
+  _spawnSpokes(center, h, size, colorHex, peak = 0.85) {
+    const pool = this.spokes;
+    let slot = pool.findIndex((p) => !p.active);
+    if (slot < 0) slot = 0;
+    const p = pool[slot];
+    p.mesh.quaternion.setFromUnitVectors(this._zAxis, center);
+    p.mesh.rotateZ(this.rng() * TAU);
+    p.mesh.position.copy(center).multiplyScalar(PLANET_RADIUS + h + 0.08 * WORLD_SCALE);
+    p.from = size * 0.35 * WORLD_SCALE;
+    p.to = size * 1.15 * WORLD_SCALE;
+    p.peak = peak;
+    p.life = 0.26;
+    p.mat.color.setHex(colorHex);
+    p.mat.opacity = peak;
+    p.mesh.scale.setScalar(p.from);
+    p.mesh.visible = true;
+    p.age = 0;
+    p.active = true;
+  }
+
+  /** 爆炸壳：立体网格球从坑口胀开，比平面圆环更有“炸开”的体积感 */
+  _spawnShell(center, h, size, colorHex, peak = 0.7) {
+    const pool = this.shells;
+    let slot = pool.findIndex((p) => !p.active);
+    if (slot < 0) slot = 0;
+    const p = pool[slot];
+    p.mesh.position.copy(center).multiplyScalar(PLANET_RADIUS + h + 0.1 * WORLD_SCALE);
+    p.from = size * 0.35 * WORLD_SCALE;
+    p.to = size * 1.55 * WORLD_SCALE;
+    p.peak = peak;
+    p.life = 0.5;
+    p.mat.color.setHex(colorHex);
+    p.mat.opacity = peak;
+    p.mesh.scale.setScalar(p.from);
+    p.mesh.visible = true;
+    p.age = 0;
+    p.active = true;
+  }
+
+  _updateAttackShapes(dt) {
+    const step = (pool, decay) => {
+      for (const p of pool) {
+        if (!p.active) continue;
+        p.age += dt;
+        const k = p.age / p.life;
+        if (k >= 1) {
+          p.active = false;
+          p.mesh.visible = false;
+          p.mat.opacity = 0;
+          continue;
+        }
+        const ease = 1 - (1 - k) ** 2;
+        p.mesh.scale.setScalar(p.from + (p.to - p.from) * ease);
+        p.mat.opacity = p.peak * (1 - k) ** decay;
+      }
+    };
+    step(this.arcs, 1.5);
+    step(this.spokes, 1.4);
+    step(this.shells, 1.7);
+  }
+
   /* ---------------- 碎屑 ---------------- */
 
   _buildDebris(tex) {
@@ -679,9 +848,9 @@ export class ImpactFx {
     }
     mesh.instanceColor.needsUpdate = true;
 
-    this.splash = [];
+    this.splashPool = [];
     for (let i = 0; i < SPLASH_POOL; i += 1) {
-      this.splash.push({
+      this.splashPool.push({
         active: false,
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
@@ -700,15 +869,15 @@ export class ImpactFx {
     const g = this._grid;
     const rnd = this.rng;
     for (let n = 0; n < count; n += 1) {
-      let slot = this.splash.findIndex((p) => !p.active);
+      let slot = this.splashPool.findIndex((p) => !p.active);
       if (slot < 0) {
         let oldest = 0;
-        for (let i = 1; i < this.splash.length; i += 1) {
-          if (this.splash[i].age / this.splash[i].life > this.splash[oldest].age / this.splash[oldest].life) oldest = i;
+        for (let i = 1; i < this.splashPool.length; i += 1) {
+          if (this.splashPool[i].age / this.splashPool[i].life > this.splashPool[oldest].age / this.splashPool[oldest].life) oldest = i;
         }
         slot = oldest;
       }
-      const p = this.splash[slot];
+      const p = this.splashPool[slot];
       const dir = randomDirAround(center, 0.055 + rnd() * 0.075, rnd, this._v, this._t1, this._t2);
       const h = g ? this._sampleH(g, dir) : this._surfaceAt ? this._surfaceAt(dir) : 0;
       p.ground = PLANET_RADIUS + h + 0.012 * WORLD_SCALE;
@@ -738,8 +907,8 @@ export class ImpactFx {
   _updateSplash(dt) {
     const mesh = this.splashMesh;
     let dirty = false;
-    for (let i = 0; i < this.splash.length; i += 1) {
-      const p = this.splash[i];
+    for (let i = 0; i < this.splashPool.length; i += 1) {
+      const p = this.splashPool[i];
       if (!p.active) continue;
       p.age += dt;
       const r = p.pos.length();
@@ -1274,12 +1443,18 @@ export class ImpactFx {
    *
    * skill === 'land' 是轻量落地反馈（小人 / 轨道碎片砸回地表）：
    * 不铺大焦痕，只给闪光、小冲击波、尘雾；陨石再补几块碎屑和浅坑。
+   *
+   * grade / fxBoost 来自手机力感评级：C→SSS 依次让刀光、火星、冲击壳更猛烈。
    */
-  impact({ skill, dir, power = 1, kind = 'minion', radiusScale = 1 }) {
+  impact({ skill, dir, power = 1, kind = 'minion', radiusScale = 1, grade = 'C', fxBoost = 1, force }) {
     const p = clamp(power, 0.3, 1);
     const d = dir.clone().normalize();
     // 笔刷倍率：贴片/碎石范围随笔刷放大，和真实坑口对齐；限幅避免极端笔刷把特效铺满整球
     const rs = clamp(radiusScale, 0.6, 2.6);
+    // 力感倍率：技能侧已把笔刷算进 rs，这里只负责“猛不猛”（粒子数/亮度/形状大小）
+    const boost = clamp(Number(fxBoost) || 1, 0.7, 3);
+    const gradeId = String(grade || 'C');
+    const fierce = gradeId === 'SS' || gradeId === 'SSS';
 
     if (skill === 'land') {
       const meteor = kind === 'fragment';
@@ -1350,23 +1525,27 @@ export class ImpactFx {
           segs: 30,
         });
       }
-      const S = 0.42 + 0.22 * p;
-      this._spawnDebris(d, 0.34, 36 + Math.round(34 * p), 1.2);
-      this._spawnDust(d, 0.3, 5 + Math.round(3 * p), 1.15, 0xc9a279);
-      // —— 火光：白热火球 + 橙红外壳 + 三团侧向火舌 + 面向镜头的爆闪 + 火星 + 双层冲击环 ——
+      const S = (0.42 + 0.22 * p) * Math.min(1.6, boost);
+      this._spawnDebris(d, 0.34, Math.round((36 + 34 * p) * boost), 1.2 * Math.min(1.8, boost));
+      this._spawnDust(d, 0.3, Math.round((5 + 3 * p) * boost), 1.15, 0xc9a279);
+      // —— 火光：白热火球 + 橙红外壳 + 侧向火舌 + 面向镜头的爆闪 + 火星 + 双层冲击环 ——
       this._spawnFire(d, h, S, 'core');
       this._spawnFire(d, h, S, 'shell');
       for (let i = 0; i < 3; i += 1) {
         const sd = randomDirAround(d, 0.2, this.rng, this._v2, this._t1, this._t2);
         this._spawnFire(sd, this._sampleH(g, sd), S * 0.62, 'shell');
       }
-      this._spawnGlow(d, h, 0.45 + 0.25 * p);
-      this._spawnEmbers(d, 120 + Math.round(90 * p), p, h);
-      this._spawnFlash(d, h, 0.36 + 0.24 * p);
-      this._spawnWave(d, h, 0.34 + 0.1 * p, 0.22, 1.0, 0xfff1c8);
-      this._spawnWave(d, h, 0.65 + 0.22 * p, 0.55, 1.0, 0xff7a2a);
-      this._spawnFireLight(d, h, 0.7 + 0.6 * p);
-      this._flashScreen(p);
+      this._spawnGlow(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost));
+      this._spawnEmbers(d, Math.round((120 + 90 * p) * boost), p, h);
+      this._spawnFlash(d, h, (0.36 + 0.24 * p) * Math.min(1.7, boost));
+      this._spawnWave(d, h, (0.34 + 0.1 * p) * Math.min(1.8, boost), 0.22, 1.0, 0xfff1c8);
+      this._spawnWave(d, h, (0.65 + 0.22 * p) * Math.min(1.8, boost), 0.55, 1.0, 0xff7a2a);
+      // 立体冲击壳：爆炸有“体积”，高评级再叠一层白热壳
+      this._spawnShell(d, h, (0.55 + 0.25 * p) * Math.min(1.7, boost), fierce ? 0xff5e7a : 0xffb877, fierce ? 0.85 : 0.65);
+      if (fierce) this._spawnShell(d, h, 0.36 + 0.2 * p, 0xfff1c8, 0.55);
+      this._spawnSpokes(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost), 0xffd2a0, 0.7);
+      this._spawnFireLight(d, h, (0.7 + 0.6 * p) * Math.min(1.7, boost));
+      this._flashScreen(Math.min(1, p * boost));
     } else if (skill === 'slash') {
       // 和 SkillSystem 的扇形一致：9 道，绕 (0,1,0)×d 偏 ±4×0.043
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
@@ -1389,10 +1568,32 @@ export class ImpactFx {
           });
         }
       }
-      this._spawnDebris(d, 0.16, 7 + Math.round(6 * p), 0.85);
+      // 具象化刀光：双弧顺着刀痕方向撕开，高评级多一道白刃残影
+      const arcSize = (0.24 + 0.14 * p) * Math.min(2.2, boost);
+      this._spawnArc(d, axis, h, arcSize, fierce ? 0xff5e7a : 0xe6f7ff, { peak: 0.95, life: 0.3, to: 1.3 });
+      this._spawnArc(d, axis, h, arcSize * 0.86, 0x7fd4ff, { flip: true, peak: 0.7, life: 0.42, from: 0.45, to: 1.5 });
+      if (fierce) {
+        this._spawnArc(d, axis, h, arcSize * 1.15, 0xffffff, { peak: 0.9, life: 0.22, from: 0.8, to: 1.05 });
+      }
+      this._spawnDebris(d, 0.16, Math.round((7 + 6 * p) * boost), 0.85 * Math.min(1.6, boost));
       this._spawnDust(d, 0.18, 2, 0.8, 0xbfa07d);
-      this._spawnRimRocks(d, 0.14 * rs, 5, 0.7);
-      this._spawnFlash(d, h, 0.2 + 0.12 * p);
+      this._spawnRimRocks(d, 0.14 * rs, Math.round(5 * boost), 0.7);
+      this._spawnEmbers(d, Math.round((18 + 22 * p) * boost), p, h);
+      this._spawnFlash(d, h, (0.2 + 0.12 * p) * Math.min(1.7, boost));
+      this._spawnWave(d, h, (0.16 + 0.08 * p) * Math.min(1.8, boost), 0.24, 0.5, 0xbfe9ff);
+    } else if (skill === 'mold') {
+      // 手机「捏/堆」：只给土屑与柔和小环，不铺焦痕（这不是破坏）
+      this._spawnDust(d, 0.08, 2, 0.45, 0xbfa07d);
+      this._spawnDebris(d, 0.06, 2 + Math.round(2 * boost), 0.4);
+      this._spawnWave(d, h, 0.12 * boost, 0.3, 0.4, 0x9fd8a8);
+      this._spawnSpokes(d, h, 0.16 * boost, 0x9fd8a8, 0.5);
+    } else if (skill === 'dig') {
+      // 右键挖土：浅坑 + 土屑 + 小环，和三种技能是同一套视觉语言
+      this._addDecal(this.mats.pit, g, d, 0.1 * rs, { lift: 0.009, rings: 3, segs: 12 });
+      this._addDecal(this.mats.scorch, g, d, 0.14 * rs, { lift: 0.005, rings: 6, segs: 20, roll: rnd() * TAU });
+      this._spawnDebris(d, 0.1, 4, 0.6);
+      this._spawnDust(d, 0.09, 2, 0.5, 0xc9a279);
+      this._spawnWave(d, h, 0.11 * rs, 0.22, 0.4, 0xd8b891);
     } else {
       // punch：deform reach 与坑半径随笔刷放大
       this._addDecal(this.mats.scorch, g, d, 0.28 * rs, { lift: 0.005, roll: rnd() * TAU });
@@ -1411,10 +1612,14 @@ export class ImpactFx {
           segs: 28,
         });
       }
-      this._spawnDebris(d, 0.15, 10 + Math.round(12 * p), 0.85);
+      this._spawnDebris(d, 0.15, Math.round((10 + 12 * p) * boost), 0.85 * Math.min(1.6, boost));
       this._spawnDust(d, 0.14, 2, 0.62, 0xc9a279);
-      this._spawnFlash(d, h, 0.22 + 0.14 * p);
-      this._spawnWave(d, h, 0.24 + 0.08 * p, 0.26, 0.55, 0xffe0b0);
+      this._spawnFlash(d, h, (0.22 + 0.14 * p) * Math.min(1.7, boost));
+      this._spawnWave(d, h, (0.24 + 0.08 * p) * Math.min(1.8, boost), 0.26, 0.55, 0xffe0b0);
+      // 具象化拳击：星芒冲击刺 + 双层同心环，高评级再加一圈亮刺
+      this._spawnSpokes(d, h, (0.3 + 0.16 * p) * Math.min(2, boost), fierce ? 0xff9a5e : 0xffe0b0, 0.8);
+      if (fierce) this._spawnSpokes(d, h, 0.24 + 0.1 * p, 0xffffff, 0.6);
+      this._spawnWave(d, h, (0.12 + 0.05 * p) * boost, 0.18, 0.7, 0xffffff);
     }
 
     this._grid = null;
@@ -1462,6 +1667,7 @@ export class ImpactFx {
     this._updateGlow(dt);
     this._updateEmbers(dt);
     this._updateFireLight(dt);
+    this._updateAttackShapes(dt);
   }
 
   clear() {
@@ -1480,8 +1686,8 @@ export class ImpactFx {
       this.debrisMesh.setMatrixAt(i, this._zero);
     }
     this.debrisMesh.instanceMatrix.needsUpdate = true;
-    for (let i = 0; i < this.splash.length; i += 1) {
-      this.splash[i].active = false;
+    for (let i = 0; i < this.splashPool.length; i += 1) {
+      this.splashPool[i].active = false;
       this.splashMesh.setMatrixAt(i, this._zero);
     }
     this.splashMesh.instanceMatrix.needsUpdate = true;
@@ -1526,5 +1732,13 @@ export class ImpactFx {
     this.emberMesh.geometry.attributes.color.needsUpdate = true;
     this.fireLight.intensity = 0;
     this.fireLightLife = 0;
+    for (const pool of [this.arcs, this.spokes, this.shells]) {
+      if (!pool) continue;
+      for (const p of pool) {
+        p.active = false;
+        p.mesh.visible = false;
+        p.mat.opacity = 0;
+      }
+    }
   }
 }

@@ -15,7 +15,11 @@
  *
  * 招式映射集中在 DIRECTION_RULES：加新招式只需往表里加一条规则
  * （axis + sign，sign 为 0 表示不分正负）。
+ *
+ * 力感：除了峰值速度，还记录峰值线性加速度与加速度变化率（jerk），
+ * 交给 core/force.js 换算成 C/B/A/S/SS/SSS 六档，供特效/笔刷/坑深联动。
  */
+import { forceFromSwing, gradeFromForce } from '../core/force.js';
 
 export const SWING_DEFAULTS = {
   // —— 信号处理 ——
@@ -86,6 +90,7 @@ export class SwingDetector {
     this.gravity = null;
     this.vel = { x: 0, y: 0, z: 0 };
     this.lastT = 0;
+    this.lastAcc = null;
     this.seg = null;
     this.lastEmitT = -Infinity;
   }
@@ -95,8 +100,8 @@ export class SwingDetector {
    * @param {number} t 毫秒时间戳（event.timeStamp 或 performance.now()）
    * @param {{x:number,y:number,z:number}|null} incl 加速度（含重力，m/s²）
    * @param {{x:number,y:number,z:number}|null} lin 线性加速度（不含重力，m/s²，可空）
-   * @returns {{skill:string,label:string,power:number,speed:number,axis:string,sign:number,duration:number}|null}
-   *          一次挥动收尾时返回识别结果，其余情况返回 null
+   * @returns {{skill:string,label:string,power:number,force:number,grade:string,speed:number,axis:string,sign:number,duration:number}|null}
+   *          一次挥动收尾时返回识别结果（含力感评级），其余情况返回 null
    */
   push(t, incl, lin) {
     const cfg = this.cfg;
@@ -115,6 +120,12 @@ export class SwingDetector {
     this.vel.z = this.vel.z * decay + acc.z * dt;
     const speed = Math.hypot(this.vel.x, this.vel.y, this.vel.z);
     const aMag = Math.hypot(acc.x, acc.y, acc.z);
+    // 加速度变化率：味精一样的“爆发感”，比峰值速度更早出现；限幅防传感器尖峰
+    const prev = this.lastAcc;
+    const jerk = prev && dt > 0
+      ? Math.min(3000, Math.hypot(acc.x - prev.x, acc.y - prev.y, acc.z - prev.z) / dt)
+      : 0;
+    this.lastAcc = acc;
 
     if (this.seg) {
       const seg = this.seg;
@@ -122,6 +133,9 @@ export class SwingDetector {
         seg.peakSpeed = speed;
         seg.peakV = { x: this.vel.x, y: this.vel.y, z: this.vel.z };
       }
+      if (aMag > seg.peakAccel) seg.peakAccel = aMag;
+      // 收手减速不算“挥得快”，只在施力段记录加速度变化率
+      if (aMag >= cfg.disarmAccel && jerk > seg.peakJerk) seg.peakJerk = jerk;
       if (aMag >= cfg.disarmAccel) seg.quiet = 0;
       else seg.quiet += 1;
 
@@ -142,6 +156,8 @@ export class SwingDetector {
         t0: t,
         peakSpeed: speed,
         peakV: { x: this.vel.x, y: this.vel.y, z: this.vel.z },
+        peakAccel: aMag,
+        peakJerk: aMag >= cfg.armAccel ? jerk : 0,
         quiet: 0,
       };
     }
@@ -156,6 +172,15 @@ export class SwingDetector {
     if (!cls) return null;
 
     this.lastEmitT = t;
+    const power = Math.round(powerFromSpeed(cls.speed, this.cfg) * 1000) / 1000;
+    // 加速度主导：轻挥即使速度不低也拿不到高评级，猛甩一下就能冲上 S/SS/SSS
+    const force = forceFromSwing({
+      peakAccel: seg.peakAccel,
+      peakJerk: seg.peakJerk,
+      speed: cls.speed,
+      power,
+    });
+    const grade = gradeFromForce(force);
     return {
       skill: cls.skill,
       id: cls.id,
@@ -163,7 +188,11 @@ export class SwingDetector {
       axis: cls.axis,
       sign: cls.sign,
       speed: Math.round(cls.speed * 100) / 100,
-      power: Math.round(powerFromSpeed(cls.speed, this.cfg) * 1000) / 1000,
+      power,
+      force,
+      grade: grade.id,
+      gradeName: grade.name,
+      peakAccel: Math.round(seg.peakAccel * 10) / 10,
       duration: Math.round(dur),
     };
   }

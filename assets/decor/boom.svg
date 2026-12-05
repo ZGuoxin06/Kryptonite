@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 124 124">
+  <defs>
+    <filter id="r" x="-15%" y="-15%" width="130%" height="130%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.05 0.07" numOctaves="2" seed="21" result="n" />
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="3" xChannelSelector="R" yChannelSelector="G" />
+    </filter>
+  </defs>
+  <g filter="url(#r)">
+    <path d="M62 7 L73 42 L104 27 L85 54 L117 62 L84 71 L103 100 L72 84 L62 117 L52 84 L21 100 L40 71 L7 62 L39 54 L20 27 L51 42 Z" fill="#ffcf4d" stroke="#d9532f" stroke-width="4" stroke-linejoin="round" />
+    <path d="M62 32 L69 53 L90 59 L72 69 L66 91 L57 70 L37 61 L55 53 Z" fill="#ff8a3d" opacity="0.92" />
+    <circle cx="62" cy="61" r="10" fill="#fff3c4" stroke="#d9532f" stroke-width="2.4" />
+    <g stroke="#fff3c4" stroke-width="4" stroke-linecap="round" opacity="0.9">
+      <path d="M22 20 l10 10" />
+      <path d="M102 20 l-10 10" />
+      <path d="M22 104 l10 -10" />
+      <path d="M102 104 l-10 -10" />
+    </g>
+  </g>
+</svg>

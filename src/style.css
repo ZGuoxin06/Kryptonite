@@ -177,10 +177,12 @@ html, body, #app {
   min-width: 38px;
   text-align: center;
 }
-.hud-bottom .brush-btn {
-  padding: 3px 7px;
-  font-size: 12px;
-  line-height: 1;
+.hud-bottom .brush-range {
+  width: 118px;
+  height: 14px;
+  margin: 0 2px;
+  accent-color: #8fcbb8;
+  cursor: pointer;
 }
 /* HUD 尺寸示意：小圆随笔刷放大，和球面上的贴地预览圈同步 */
 .hud-bottom .brush-dot {

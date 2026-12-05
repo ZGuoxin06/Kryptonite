@@ -1,4 +1,5 @@
 import { PhonePanel } from '../ui/PhonePanel.js';
+import { decodeGradeFromPower, encodeGradeInPower, gradeFromForce, strikeFor } from '../core/force.js';
 
 /**
  * 手机手柄桥（桌面端）。
@@ -19,7 +20,7 @@ export class PhoneRemote {
     this.usingPhoneSource = false;
     this.es = null;
 
-    game.bus.on('impact', ({ skill, power }) => this.onImpact(skill, power));
+    game.bus.on('impact', ({ skill, power, grade, force }) => this.onImpact(skill, power, { grade, force }));
     this.timer = window.setInterval(() => this.sweep(), 1000);
   }
 
@@ -103,38 +104,47 @@ export class PhoneRemote {
     if (now - (this.lastAt[kind] || 0) < gap) return;
     this.lastAt[kind] = now;
 
-    const power = Math.min(1, Math.max(0.2, Number(action.power) || 1));
+    // 新服务端透传 grade/force；旧服务端只透传 power，档位藏在第 4 位小数里
+    const wire = decodeGradeFromPower(action.power);
+    const speedPower = Math.min(1, Math.max(0.2, wire.power));
+    const force = Math.min(1, Math.max(0, Number(action.force) || speedPower));
+    const sentGrade = String(action.grade || '');
+    const gradeId = /^(C|B|A|S|SS|SSS)$/.test(sentGrade)
+      ? sentGrade
+      : (wire.grade || gradeFromForce(force).id);
+    const strike = strikeFor(gradeId, force);
+    const power = Math.min(1, Math.max(speedPower, force * 0.95));
     const game = this.game;
     const dir = game.pointer.pointerDir();
 
     if (kind === 'stack') {
       const before = game.ledger.get('surface');
-      game.stack(dir);
-      if (game.ledger.get('surface') > before) this.report(phoneId, 'mold', 0.4);
+      game.stack(dir, null, { grade: strike.grade.id, force });
+      if (game.ledger.get('surface') > before) this.report(phoneId, 'mold', 0.4, strike.grade.id);
       return;
     }
 
-    this.pending = { phoneId, skill: kind };
+    this.pending = { phoneId, skill: kind, grade: strike.grade.id };
     try {
-      game.cast(kind, dir, power);
+      game.cast(kind, dir, power, false, { grade: strike.grade.id, force });
     } finally {
       this.pending = null;
     }
   }
 
-  onImpact(skill, power) {
+  onImpact(skill, power, meta = {}) {
     const pending = this.pending;
     if (!pending || pending.skill !== skill) return;
     this.pending = null;
-    this.report(pending.phoneId, skill, power);
+    this.report(pending.phoneId, skill, power, meta.grade || pending.grade);
   }
 
-  report(phoneId, skill, power) {
+  report(phoneId, skill, power, grade = 'C') {
     this.panel.bumpHit();
     fetch('/api/hit', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ phoneId, skill, power }),
+      body: JSON.stringify({ phoneId, skill, power: encodeGradeInPower(power, grade), grade }),
       keepalive: true,
     }).catch(() => {});
   }

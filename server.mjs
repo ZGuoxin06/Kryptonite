@@ -163,8 +163,8 @@ function ensureCerts() {
 /* ------------------------------------------------------------------ *
  * 手机手柄链路（零依赖）：SSE 下行 + JSON POST 上行
  *   GET  /api/events?role=desktop|phone&id=...   SSE 订阅
- *   POST /api/phone   { phoneId, action }        手机动作 → 桌面
- *   POST /api/hit     { phoneId, skill, power }  技能命中 → 手机
+ *   POST /api/phone   { phoneId, action }             手机动作（含 force/grade 力感）→ 桌面
+ *   POST /api/hit     { phoneId, skill, power, grade } 技能命中 → 手机
  *   GET  /api/status                             连接概况（调试用）
  *   GET  /api/net                                局域网 IPv4 + HTTPS 端口（二维码用）
  * ------------------------------------------------------------------ */
@@ -308,8 +308,11 @@ async function handleApi(req, res, url) {
       return;
     }
     const power = Math.min(1, Math.max(0, Number(action.power) || 1));
+    // 力感评级：手机算好的加速度档位，原样转发给桌面端（脏值退回 C）
+    const force = Math.min(1, Math.max(0, Number(action.force) || 0));
+    const grade = /^(C|B|A|S|SS|SSS)$/.test(String(action.grade || '')) ? action.grade : 'C';
     const at = Number(action.at) || 0;
-    broadcast('desktop', { type: 'phone', phoneId, action: { kind, power, at }, at: Date.now() });
+    broadcast('desktop', { type: 'phone', phoneId, action: { kind, power, force, grade, at }, at: Date.now() });
     if (kind === 'hello') {
       broadcast('desktop', {
         type: 'phone-status',
@@ -338,7 +341,8 @@ async function handleApi(req, res, url) {
       return;
     }
     const power = Math.min(1, Math.max(0, Number(body.power) || 1));
-    const payload = { type: 'hit', phoneId, skill, power, at: Date.now() };
+    const grade = /^(C|B|A|S|SS|SSS)$/.test(String(body.grade || '')) ? body.grade : 'C';
+    const payload = { type: 'hit', phoneId, skill, power, grade, at: Date.now() };
     let delivered = 0;
     for (const client of sseClients) {
       if (client.role !== 'phone') continue;

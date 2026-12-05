@@ -32,13 +32,14 @@ npm run serve                     # npx serve .
 
 ## 摄像头体感（桌面摄像头）
 
-用电脑摄像头识别手臂动作，出招与手机/键鼠共用同一条技能管线（`Game.cast` → `SkillSystem`：拳 / 斩 / 爆，速度决定力度）。
+用电脑摄像头识别**手部**动作，出招与手机/键鼠共用同一条技能管线（`Game.cast` → `SkillSystem`：拳 / 爆，速度决定力度）。
 
 - 必须用 **HTTPS** 打开 PC 页面：`https://<电脑局域网 IP>:5174/`（自签证书首次访问点「高级 → 继续前往」）；http 页面上点开关会提示改用 HTTPS 并给出链接
-- 左下角「摄像头体感」胶囊 → 开启摄像头 → 浏览器允许权限；需要站在画面里、露出肩和双手
-- 招式：朝镜头推近 = 拳击；横向 / 纵向挥动 = 斩击；向回收 = 爆炸；挥得越快破坏越强，面板显示最近一招与力度
-- 姿态模型 MediaPipe Pose Landmarker Lite，资源在 `vendor/mediapipe/`（`vision_bundle.mjs` + wasm + `.task`），本地离线运行，无 CDN 运行时依赖
-- 识别参数集中在 `src/input/camera-gesture.js` 的 `CAMERA_DEFAULTS`（起挥/收招阈值、速度→力度区间、z 主导比、冷却）
+- 左下角「摄像头体感」胶囊 → 开启摄像头 → 浏览器允许权限；把手伸进画面即可
+- 招式只有两招：**握拳保持约 0.2 秒 = 爆炸**（自然握 0.5~1 秒同样触发，一次握拳只炸一下）；**张掌或握拳朝镜头推近 = 拳击（打裂星球）**，推得越快破坏越强；面板显示最近一招与力度
+- 面板内有一行**可见诊断**（cam-v3）：模型/代理（CPU/GPU）、检测 FPS、当前检出几只手、握拳候选与推近指标；模型加载或推理异常直接显示在这里，不再只进 console
+- 手部模型 MediaPipe Hand Landmarker，资源在 `vendor/mediapipe/`（`vision_bundle.mjs` + wasm + `hand_landmarker.task`），本地离线运行，无 CDN 运行时依赖
+- 识别参数集中在 `src/input/camera-gesture.js` 的 `HAND_DEFAULTS`（握拳判定阈值、保持时长、推近阈值、力度区间、冷却）；默认 CPU 推理最稳，GPU 可用 `?gpucam=1` 尝试（失败自动回退 CPU）
 - 模型加载失败 / 无摄像头 / 权限被拒都会在面板内给出对应提示；手机手柄与键鼠输入不受影响
 
 three.js 已放在 `vendor/three.module.js`，通过 `index.html` 里的 import map 引入。

@@ -21,16 +21,17 @@ export const MIN_HEIGHT = -(PLANET_RADIUS - 0.06);
 
 /**
  * 笔刷范围：堆土 / 挖土 / 捏压 / 拉伸 / 拳击 / 斩击 / 爆炸 / 爆炸碎片共用的作用半径（rad）。
- * 运行时由 PointerProvider 的 [ ] 键或 Shift+滚轮修改 angle，所有形变入口读同一个对象，
+ * 运行时由 HUD 滑块 / PointerProvider 的 [ ] 键或 Shift+滚轮修改 angle，所有形变入口读同一个对象，
  * 于是"笔刷调大"能同时放大堆土、破坏技能和碎片喷出的范围。
  * baseAngle 是技能倍率基准：angle / baseAngle = 各技能半径的统一倍率。
  */
 export const BRUSH = {
   angle: 0.09, // 当前笔刷半径（rad），默认略大于旧的 0.05
   baseAngle: 0.09, // 技能半径倍率基准
-  min: 0.035,
+  min: 0.012, // 最小笔刷：比原来小约 1/3，能精修单块土（贴地预览圈仍按 angle×2.8 显示）
   max: 0.32,
-  step: 0.015, // 每次调节增量
+  step: 0.015, // 每次按键 / 滚轮调节增量
+  sliderStep: 0.001, // HUD 滑块步进：与 setBrushAngle 的 0.001 量化对齐，默认值和键盘步进都落在刻度上
   stackDepth: 0.11, // 左键单击堆土深度（×R），比旧的 0.035R 明显加厚
   digDepth: 0.055, // 右键挖土深度（×R）
 };
@@ -119,7 +120,7 @@ export const STRETCH = {
 };
 
 /** 小人 */
-export const MINION_COUNT = 9;
+export const MINION_COUNT = 27; // 默认演示人数 ×3（9 → 27，仍低于 MINION_MAX）
 export const MINION_SPEED = 0.1833; // 弧度 / 秒（原 0.55 的 1/3，慢悠悠行动）
 // 星球放大后爆炸块更大更多：提高同屏实体上限，超出部分进入 Fragments 队列补生成，
 // 确保“炸多少 = 地上/空中与小人手上有多少”，不会被上限悄悄吞掉。
@@ -131,8 +132,11 @@ export const MAX_FRAGMENTS = 160;
  * 小块被炸得更快更高、切向占比不同 → 不同椭圆轨道；大块慢而近。
  */
 export const FRAGMENT_PHYSICS = {
-  density: 1,
-  refSize: 0.05 * PLANET_RADIUS,
+  // 质量单位统一为「粘土」（与 ClayLedger 同货币）：density 把碎块世界体积换算成黏土质量。
+  // 参考块（0.022R 立方）≈ 0.078 粘土；爆炸/挖掘出的碎块被小人搬运时按这份质量记账。
+  // 冲量模型只用到 refMass/mass 的比值，调 density 不改变弹道手感（比值不变）。
+  density: 110,
+  refSize: 0.022 * PLANET_RADIUS, // 小块成为主流后调小参考质量，避免全部撞速度上限
   impulse: (0.34 * WORLD_SCALE) / SLOW_FACTOR, // 参考质量块在炸点轴向的速度
   massExponent: 1 / 3,
   boomAngular: 0.5, // 边缘相对轴向的冲量衰减
@@ -147,7 +151,13 @@ export const FRAGMENT_PHYSICS = {
 
 /** 小人补坑：一块土能填多深，以及深坑需要多趟搬运 */
 export const CRATER_FILL = {
-  expansion: 150, // 粘土落坑后的体积膨胀系数（玩法放大，避免深坑要几十趟）
+  // 回填体积守恒：一块土抬起的土方 = mass / massPerR3 × massToSoil。
+  // massPerR3 是每 R³ 坑折的粘土数；massToSoil 补偿碎片尺寸 clamp 造成的质量缺口，
+  // 让「搬回来的总质量」恰好等于「挖掉的总土方」。不再是拍脑袋的体积膨胀。
+  massToSoil: 1.41,
+  // deform 的有效面积系数：deform 内部 reach=angle×2.8，衰减 cos²(θπ/2reach) 的
+  // 面积积分 = 2×2.8²×∫₀¹u·cos²(uπ/2)du ≈ 2.332。抬升量必须除掉它，否则会堆出尖刺。
+  deformAreaK: 2.332,
   maxFraction: 0.48, // 单块最多填掉坑深的 48%，保证至少两趟
   minDepth: 0.006, // ×R，剩余小于此值视为填平
 };
@@ -190,7 +200,7 @@ export const IMPACT_FEEDBACK = {
  * 抓到碎片后关闭推力，沿椭圆轨道自然回落，落地 squash 恢复行走。
  * 地表重力保持 4 R/s²，被击飞后能快速被吸回球面。
  */
-export const MINION_MAX = 30; // 基准底线：同屏 30（默认演示 9，?bench=minions 压测 20 / 30）
+export const MINION_MAX = 30; // 基准底线：同屏 30（默认演示 27，?bench=minions 压测 20 / 30）
 export const MINION_FLIGHT = {
   launch: (0.55 * Math.sqrt(BASE_RADIUS) * WORLD_SCALE) / SLOW_FACTOR, // 轨道速度基准，按 vis-viva 修正
   steer: (0.12 * BASE_RADIUS * WORLD_SCALE) / SLOW_FACTOR ** 2, // 远距离微调推力（引力主导）
