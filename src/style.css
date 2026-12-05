@@ -1,3 +1,4 @@
+@font-face { font-family: "KaiBrush"; src: url(data:font/woff2;base64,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) format("woff2"); font-weight: 400; font-display: swap; }
 :root {
   --stage: #070a10;
   --ink: #e9e3d8;
@@ -166,6 +167,21 @@ html, body, #app {
   cursor: pointer;
 }
 .hud-bottom button:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.24); }
+/* 笔刷范围控件：堆土 / 挖土 / 所有破坏技能共用 */
+.hud-bottom .brush { display: inline-flex; align-items: center; gap: 6px; }
+.hud-bottom .brush-label { color: #6f7787; }
+.hud-bottom .brush-val {
+  color: #8fcbb8;
+  font-family: var(--mono);
+  font-size: 10px;
+  min-width: 38px;
+  text-align: center;
+}
+.hud-bottom .brush-btn {
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1;
+}
 
 .cursor-hint {
   position: absolute;
@@ -446,4 +462,181 @@ body.start-open .hud-bottom {
   .start-btn { margin-top: 22px; }
   .start-keys { margin-top: 22px; }
   .start-foot { margin-top: 16px; }
+}
+
+
+/* ---------- 彩绘开始入口（与 start.html 视觉样张一致） ---------- */
+
+.start-crayon { background: #0f0b79; }
+
+.start-crayon::before { display: none; }
+
+.start-bg-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: #0f0b79;
+  background-image: url("../assets/start-bg.jpg");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+}
+
+.start-k-title-wrap {
+  position: absolute;
+  z-index: 2;
+  top: clamp(6px, 3vh, 34px);
+  left: 50%;
+  width: min(520px, 74vw);
+  transform: translateX(-50%) rotate(-1.6deg);
+  animation: start-k-title-bob 6s ease-in-out infinite;
+}
+.start-k-title { line-height: 0; }
+
+.start-k-logo {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.start-k-btn-wrap {
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  right: 0;
+  bottom: calc(clamp(18px, 5vh, 46px) + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+}
+
+.start-k-btn {
+  position: relative;
+  min-width: clamp(220px, 34vmin, 320px);
+  padding: 13px 38px 15px;
+  border: 4px solid #1a142b;
+  border-radius: 26px 34px 24px 36px / 34px 24px 36px 26px;
+  background-color: #ffd34d;
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2'/><feColorMatrix type='saturate' values='0'/></filter><rect width='120' height='120' filter='url(%23n)' opacity='0.11'/></svg>"),
+    linear-gradient(180deg, #ffe98a 0%, #ffd95e 45%, #ffbd45 100%);
+  background-size: 120px 120px, auto;
+  color: #241333;
+  cursor: pointer;
+  transform: rotate(-1.2deg);
+  box-shadow: 0 6px 0 rgba(26, 20, 43, 0.35), 0 16px 26px rgba(0, 0, 0, 0.3);
+  filter: url(#start-k-btn-crayon);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.start-k-btn::after {
+  content: "✦";
+  position: absolute;
+  top: 4px;
+  right: 16px;
+  color: rgba(36, 19, 51, 0.5);
+  font-size: 15px;
+}
+.start-k-btn:hover {
+  transform: translateY(-3px) rotate(-1.7deg) scale(1.02);
+  box-shadow: 0 9px 0 rgba(26, 20, 43, 0.35), 0 20px 30px rgba(0, 0, 0, 0.32);
+}
+.start-k-btn:active {
+  transform: translateY(6px) scale(0.97);
+  box-shadow: 0 2px 0 rgba(26, 20, 43, 0.35), 0 8px 14px rgba(0, 0, 0, 0.25);
+}
+.start-k-btn:focus-visible {
+  outline: 3px solid rgba(255, 247, 232, 0.95);
+  outline-offset: 6px;
+}
+
+.start-k-btn-label {
+  display: block;
+  width: clamp(168px, 27vmin, 208px);
+  height: auto;
+}
+
+@keyframes start-k-title-bob {
+  0%, 100% { transform: translateX(-50%) rotate(-1.6deg) translateY(0); }
+  50% { transform: translateX(-50%) rotate(-0.6deg) translateY(-5px); }
+}
+
+@media (max-width: 640px) {
+  .start-k-title-wrap { top: 6px; width: 78vw; }
+  .start-k-btn { min-width: 210px; padding: 12px 32px 14px; }
+}
+
+@media (max-height: 700px) {
+  .start-k-title-wrap { width: min(440px, 60vw); }
+}
+
+/* ---------- 彩绘留白装饰 ---------- */
+
+.decor-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.deco {
+  position: absolute;
+  display: block;
+  height: auto;
+  opacity: 0.96;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.22));
+}
+
+.tree-a { left: 2%; top: 2.5%; width: clamp(64px, 9vmin, 112px); animation: decor-float-a 7s ease-in-out infinite; }
+.tree-b { right: 1.5%; top: 3%; width: clamp(70px, 10vmin, 124px); animation: decor-float-b 8s 1.2s ease-in-out infinite; }
+.tree-c { left: 2%; bottom: 2.5%; width: clamp(60px, 9vmin, 110px); animation: decor-float-a 9s 1.6s ease-in-out infinite reverse; }
+.tree-d { right: 2%; bottom: 2%; width: clamp(56px, 8vmin, 100px); animation: decor-float-b 7.5s 0.5s ease-in-out infinite; }
+.tree-a2 { left: 1%; top: 42%; width: clamp(56px, 8vmin, 96px); opacity: 0.9; animation: decor-float-a 8.4s 1.4s ease-in-out infinite; }
+.tree-b2 { right: 1%; top: 54%; width: clamp(60px, 8.5vmin, 104px); opacity: 0.9; animation: decor-float-b 9.2s 2s ease-in-out infinite; }
+
+.stone-a { left: 6%; top: 7%; width: clamp(22px, 3vmin, 36px); animation: decor-drift 10s ease-in-out infinite; }
+.stone-b { right: 6%; top: 7.5%; width: clamp(18px, 2.5vmin, 30px); animation: decor-drift 12s 1s ease-in-out infinite reverse; }
+.stone-c { left: 22%; bottom: 1.5%; width: clamp(20px, 2.6vmin, 32px); animation: decor-drift 11s 2s ease-in-out infinite; }
+.stone-d { right: 23%; bottom: 1.5%; width: clamp(16px, 2.2vmin, 28px); animation: decor-drift 10.4s 1.6s ease-in-out infinite reverse; }
+.stone-e { left: 7%; top: 62%; width: clamp(16px, 2.2vmin, 26px); animation: decor-drift 12.4s 0.7s ease-in-out infinite; }
+.stone-f { right: 7%; top: 36%; width: clamp(14px, 2vmin, 24px); animation: decor-drift 9.6s 2.4s ease-in-out infinite reverse; }
+
+.boom-a { right: 7%; top: 10%; width: clamp(40px, 5.5vmin, 64px); animation: decor-pulse 3.2s ease-in-out infinite; }
+.boom-b { left: 7%; bottom: 9%; width: clamp(34px, 4.5vmin, 56px); animation: decor-pulse 4s 0.8s ease-in-out infinite; }
+.boom-c { right: 6%; bottom: 27%; width: clamp(26px, 3.5vmin, 44px); animation: decor-pulse 3.6s 1.6s ease-in-out infinite; }
+
+@keyframes decor-float-a {
+  0%, 100% { translate: 0 0; rotate: -2deg; }
+  50% { translate: 0 -10px; rotate: 2deg; }
+}
+@keyframes decor-float-b {
+  0%, 100% { translate: 0 0; rotate: 2deg; }
+  50% { translate: 0 -12px; rotate: -2deg; }
+}
+@keyframes decor-drift {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 7px -8px; }
+}
+@keyframes decor-pulse {
+  0%, 100% { scale: 1; opacity: 0.85; }
+  50% { scale: 1.08; opacity: 1; }
+}
+
+@media (max-width: 640px) {
+  .tree-a { left: 1%; top: 2%; width: 54px; }
+  .tree-b { right: 1%; top: 2.5%; width: 58px; }
+  .tree-c { left: 1%; bottom: 2%; width: 50px; }
+  .tree-d { right: 1%; bottom: 1.5%; width: 46px; }
+  .tree-a2, .tree-b2 { display: none; }
+  .stone-a { left: 8%; top: 6%; width: 20px; }
+  .stone-b { right: 8%; top: 6%; width: 16px; }
+  .stone-c { left: 26%; bottom: 1%; width: 18px; }
+  .stone-d { right: 26%; bottom: 1%; width: 14px; }
+  .stone-e, .stone-f { display: none; }
+  .boom-a { right: 5%; top: 7%; width: 30px; }
+  .boom-b { left: 5%; bottom: 7%; width: 26px; }
+  .boom-c { display: none; }
 }

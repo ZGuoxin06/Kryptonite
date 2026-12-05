@@ -9,6 +9,7 @@ export class Hud {
     this.hint = document.querySelector('#cursor-hint');
     this.hintTimer = 0;
     this.skillButtons = new Map();
+    this.brushVal = document.querySelector('#brush-val');
 
     document.querySelectorAll('.skill').forEach((btn) => {
       const skill = btn.dataset.skill;
@@ -29,8 +30,18 @@ export class Hud {
       });
     }
 
+    // 笔刷范围：按钮 / 滚轮 / [ ] 键最终都走同一个 onBrush(delta)
+    const brushDown = document.querySelector('#btn-brush-down');
+    const brushUp = document.querySelector('#btn-brush-up');
+    if (brushDown) brushDown.addEventListener('click', () => handlers.onBrush(-0.015));
+    if (brushUp) brushUp.addEventListener('click', () => handlers.onBrush(0.015));
+
     document.querySelector('#btn-input').addEventListener('click', handlers.onInputCycle);
     document.querySelector('#btn-reset').addEventListener('click', handlers.onReset);
+  }
+
+  setBrush(angle) {
+    if (this.brushVal) this.brushVal.textContent = Number(angle).toFixed(3);
   }
 
   setEco(value) {

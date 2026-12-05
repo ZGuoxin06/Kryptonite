@@ -18,64 +18,73 @@
   <div id="app">
     <canvas id="stage"></canvas>
 
-    <div id="start-screen" class="start-screen">
-      <div class="start-sky" aria-hidden="true"></div>
-      <div class="start-moon" aria-hidden="true"></div>
-      <main class="start-inner">
-        <svg class="start-planet" viewBox="0 0 140 140" aria-hidden="true">
-          <defs>
-            <radialGradient id="start-planet-body" cx="38%" cy="30%" r="78%">
-              <stop offset="0%" stop-color="#8fc6e6" />
-              <stop offset="55%" stop-color="#4a86b4" />
-              <stop offset="100%" stop-color="#22516f" />
-            </radialGradient>
-            <radialGradient id="start-planet-green" cx="35%" cy="30%" r="85%">
-              <stop offset="0%" stop-color="#96d18f" />
-              <stop offset="100%" stop-color="#4f9a5d" />
-            </radialGradient>
-          </defs>
-          <circle cx="70" cy="74" r="46" fill="url(#start-planet-body)" />
-          <path d="M42 58c6-11 19-17 31-14 8 2 13 8 13 15 0 9-9 13-17 10-6-2-11-1-16 3-7 5-15 0-11-14z" fill="url(#start-planet-green)" />
-          <path d="M78 92c9-4 20 0 23 8 3 9-6 15-15 12-8-2-16-12-8-20z" fill="url(#start-planet-green)" />
-          <ellipse cx="53" cy="45" rx="17" ry="10" fill="#fff" opacity=".22" transform="rotate(-28 53 45)" />
-        </svg>
-        <h1 class="start-title" aria-label="捏捏星球">
-          <svg class="start-logo" viewBox="0 0 584 180" role="img" aria-hidden="true">
+    <div id="start-screen" class="start-screen start-crayon">
+      <div class="start-bg-art" aria-hidden="true"></div>
+      <div class="decor-layer" aria-hidden="true">
+        <img class="deco tree-a" src="./assets/decor/tree-fruit.svg" alt="" />
+        <img class="deco tree-b" src="./assets/decor/tree-swirl.svg" alt="" />
+        <img class="deco tree-c" src="./assets/decor/tree-blossom.svg" alt="" />
+        <img class="deco tree-d" src="./assets/decor/tree-blossom.svg" alt="" />
+        <img class="deco tree-a2" src="./assets/decor/tree-fruit.svg" alt="" />
+        <img class="deco tree-b2" src="./assets/decor/tree-swirl.svg" alt="" />
+        <img class="deco stone stone-a" src="./assets/decor/stone.svg" alt="" />
+        <img class="deco stone stone-b" src="./assets/decor/stone.svg" alt="" />
+        <img class="deco stone stone-c" src="./assets/decor/stone.svg" alt="" />
+        <img class="deco stone stone-d" src="./assets/decor/stone.svg" alt="" />
+        <img class="deco stone stone-e" src="./assets/decor/stone.svg" alt="" />
+        <img class="deco stone stone-f" src="./assets/decor/stone.svg" alt="" />
+        <img class="deco boom boom-a" src="./assets/decor/boom.svg" alt="" />
+        <img class="deco boom boom-b" src="./assets/decor/boom.svg" alt="" />
+        <img class="deco boom boom-c" src="./assets/decor/boom.svg" alt="" />
+      </div>
+
+      <header class="start-k-title-wrap">
+        <h1 class="start-k-title">
+          <svg class="start-k-logo" viewBox="0 0 820 260" role="img" aria-label="Kryptonite">
             <defs>
-              <linearGradient id="start-logo-gold" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#ffe98f" />
-                <stop offset="48%" stop-color="#ffd34d" />
-                <stop offset="100%" stop-color="#f2a91f" />
-              </linearGradient>
-              <filter id="start-logo-wobble" x="-12%" y="-22%" width="124%" height="150%">
-                <feTurbulence type="fractalNoise" baseFrequency="0.028 0.045" numOctaves="2" seed="9" result="noise" />
-                <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G" result="wobbled" />
-                <feDropShadow in="wobbled" dx="0" dy="10" stdDeviation="9" flood-color="#120a02" flood-opacity="0.5" />
+              <filter id="start-k-title-rough" x="-14%" y="-24%" width="128%" height="156%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.018 0.03" numOctaves="2" seed="4" result="n" />
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="7" xChannelSelector="R" yChannelSelector="G" result="d" />
+                <feGaussianBlur in="d" stdDeviation="0.35" result="b" />
+                <feComponentTransfer in="b">
+                  <feFuncR type="discrete" tableValues="0 0.2 0.4 0.6 0.8 1" />
+                  <feFuncG type="discrete" tableValues="0 0.2 0.4 0.6 0.8 1" />
+                  <feFuncB type="discrete" tableValues="0 0.2 0.4 0.6 0.8 1" />
+                  <feFuncA type="linear" slope="0.98" />
+                </feComponentTransfer>
+              </filter>
+              <filter id="start-k-btn-crayon" x="-20%" y="-30%" width="140%" height="160%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.045 0.065" numOctaves="2" seed="9" result="n" />
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="4.5" xChannelSelector="R" yChannelSelector="G" result="d" />
+                <feGaussianBlur in="d" stdDeviation="0.3" />
               </filter>
             </defs>
-            <g filter="url(#start-logo-wobble)">
-              <text x="292" y="132" text-anchor="middle" font-family="'YouYuan','幼圆','STYuanti SC','Microsoft YaHei',sans-serif" font-size="116" font-weight="900" letter-spacing="8" rotate="4 -3 3 -5" fill="url(#start-logo-gold)" stroke="#7c4708" stroke-width="10" stroke-linejoin="round" paint-order="stroke">捏捏星球</text>
+            <g filter="url(#start-k-title-rough)" text-anchor="middle" font-family="'Arial Rounded MT Bold','Comic Sans MS','Microsoft YaHei',sans-serif" font-weight="900" font-size="146">
+              <text x="416" y="192" textLength="740" lengthAdjust="spacingAndGlyphs" fill="#f2763a" stroke="#1a142b" stroke-width="8" stroke-linejoin="round" paint-order="stroke">Kryptonite</text>
+              <text x="410" y="184" textLength="740" lengthAdjust="spacingAndGlyphs" fill="#fff8e8" stroke="#1a142b" stroke-width="10" stroke-linejoin="round" paint-order="stroke">Kryptonite</text>
             </g>
-            <g fill="#ffd75d" stroke="#7c4708" stroke-width="3" stroke-linejoin="round" opacity="0.95">
-              <path d="M40 44l7 16 17 2-13 12 4 17-15-9-15 9 4-17-13-12 17-2z" />
-              <path d="M546 118l5 12 13 1-10 9 3 13-11-7-12 7 3-13-10-9 13-1z" />
+            <path d="M30 150 l6 14 15 1 -12 10 4 15 -13 -8 -13 8 4 -15 -12 -10 15 -1z" fill="#ffe14d" stroke="#1a142b" stroke-width="4" stroke-linejoin="round" />
+            <g stroke="#fff8e8" stroke-width="7" stroke-linecap="round" opacity="0.9">
+              <path d="M706 40 l24 -26" />
+              <path d="M742 64 l30 -32" />
             </g>
           </svg>
         </h1>
-        <p class="start-sub">KRYPTONITE · CLAY PLANET</p>
-        <p class="start-tagline">捏一捏，砸一砸，<br />小人会把碎片补成新的星球</p>
-        <button id="btn-start" class="start-btn" type="button">
-          <span>开始捏星球</span>
-          <small>没有目标 · 随便捏</small>
+      </header>
+
+      <div class="start-k-btn-wrap">
+        <button id="btn-start" class="start-k-btn" type="button" aria-label="开始游戏">
+          <svg class="start-k-btn-label" viewBox="0 0 380 92" aria-hidden="true">
+            <defs>
+              <filter id="start-k-btn-rough" x="-10%" y="-20%" width="120%" height="150%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.045 0.06" numOctaves="2" seed="3" result="n" />
+                <feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" xChannelSelector="R" yChannelSelector="G" />
+              </filter>
+            </defs>
+            <text x="190" y="72" text-anchor="middle" font-family="'KaiBrush','STXingkai','KaiTi',serif" font-size="64" letter-spacing="4" fill="#241333" stroke="#241333" stroke-width="2" paint-order="stroke" filter="url(#start-k-btn-rough)">开始游戏</text>
+          </svg>
         </button>
-        <ul class="start-keys" aria-label="操作提示">
-          <li><kbd>左键</kbd><span>堆土</span></li>
-          <li><kbd>右键</kbd><span>挖走</span></li>
-          <li><kbd>滚轮</kbd><span>缩放</span></li>
-          <li><kbd>1·2·3</kbd><span>技能</span></li>
-        </ul>
-        <p class="start-foot">粘土守恒 · 所有碎片都会被小人捡回来</p>
-      </main>
+      </div>
     </div>
 
     <header class="hud-top">
@@ -124,7 +133,14 @@
     <footer class="hud-bottom">
       <button id="btn-input">输入源：键鼠</button>
       <span class="sep"></span>
-      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · 拖动空白转视角 · 1/2/3 技能</span>
+      <span class="brush" title="笔刷范围：[ ] 或 Shift+滚轮调节，堆土/挖土/技能共用">
+        <button id="btn-brush-down" class="brush-btn" aria-label="缩小笔刷">−</button>
+        <span class="brush-label">笔刷</span>
+        <b id="brush-val" class="brush-val">0.090</b>
+        <button id="btn-brush-up" class="brush-btn" aria-label="放大笔刷">＋</button>
+      </span>
+      <span class="sep"></span>
+      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · [ ]/Shift+滚轮 调笔刷 · 1/2/3 技能</span>
       <span class="sep"></span>
       <button id="btn-reset">重置星球</button>
     </footer>

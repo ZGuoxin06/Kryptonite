@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { STACK_INTERVAL } from '../core/config.js';
+import { BRUSH, PLANET_RADIUS, SQUEEZE, STRETCH, STACK_INTERVAL } from '../core/config.js';
 
 /**
  * 键鼠 / 触屏通道。
  * 左键堆叠、右键挖走、拖空白转视角、滚轮缩放、1/2/3 释放技能。
+ * 左键按住不动 = 捏压蓄力：越捏越深，超过极限直接爆炸。
+ * 左键向外拖出球体 = 拉伸：拉得越远球面越尖，超过极限直接拉爆。
  */
 export class PointerProvider {
   constructor(canvas, camera, planet, rig, handlers) {
@@ -23,6 +25,10 @@ export class PointerProvider {
     this.lastY = 0;
     this.lastStackAt = 0;
     this.moveSamples = []; // 最近 120ms 指针位置，用于 POC-2 剪切率
+    this.squeeze = null; // 捏压状态：{ dir, x, y, start }
+    this.squeezeTimer = 0;
+    this.stretch = null; // 拉伸状态：{ dir, progress }
+    this.stackDir = null; // 最近一次命中的球面方向，作为拉伸锚点
 
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
@@ -59,9 +65,12 @@ export class PointerProvider {
     if (e.button === 0) {
       const p = this.pick();
       if (p) {
+        this.stackDir = p.normalize();
         this.stacking = true;
-        this.handlers.onStack(p.normalize(), this.shearRate());
+        this.handlers.onStack(this.stackDir, this.shearRate());
+        this.startSqueeze(this.stackDir, e.clientX, e.clientY);
       } else {
+        this.stackDir = null;
         this.orbiting = true;
       }
     } else if (e.button === 2 || e.button === 1) {
@@ -87,24 +96,51 @@ export class PointerProvider {
       return;
     }
 
-    if (this.stacking) {
-      if (now - this.lastStackAt < STACK_INTERVAL) return;
-      const p = this.pick();
-      if (p) {
-        this.lastStackAt = now;
-        this.handlers.onStack(p.normalize(), this.shearRate());
+    // 已经进入拉伸：按指针离球心的距离推进
+    if (this.stretch) {
+      this.updateStretch(e);
+      return;
+    }
+
+    // 按住不动 → 捏压蓄力；一旦拖动就转为堆叠 / 拉伸
+    if (this.squeeze) {
+      if (Math.hypot(e.clientX - this.squeeze.x, e.clientY - this.squeeze.y) > SQUEEZE.moveTolerance) {
+        this.cancelSqueeze();
+      } else {
+        return;
       }
+    }
+
+    if (this.stacking) {
+      const p = this.pick();
+      if (!p) {
+        // 指针拖出球体：尝试进入拉伸
+        this.tryStartStretch(e);
+        return;
+      }
+      this.stackDir = p.normalize();
+      if (now - this.lastStackAt < STACK_INTERVAL) return;
+      this.lastStackAt = now;
+      this.handlers.onStack(this.stackDir, this.shearRate());
     }
   };
 
   onUp = (e) => {
     this.orbiting = false;
     this.stacking = false;
+    this.cancelSqueeze();
+    this.cancelStretch();
     if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
   };
 
   onWheel = (e) => {
     e.preventDefault();
+    // Shift+滚轮调笔刷范围，普通滚轮仍是镜头缩放
+    if (e.shiftKey) {
+      const delta = Math.sign(e.deltaY) * (BRUSH.step * 2);
+      this.handlers.onBrush(delta);
+      return;
+    }
     this.rig.zoom(e.deltaY);
   };
 
@@ -113,7 +149,13 @@ export class PointerProvider {
   };
 
   onKey = (e) => {
-    if (e.key === '1') this.handlers.onSkill('punch', this.pointerDir());
+    if (e.key === '[') {
+      e.preventDefault();
+      this.handlers.onBrush(-BRUSH.step);
+    } else if (e.key === ']') {
+      e.preventDefault();
+      this.handlers.onBrush(BRUSH.step);
+    } else if (e.key === '1') this.handlers.onSkill('punch', this.pointerDir());
     else if (e.key === '2') this.handlers.onSkill('slash', this.pointerDir());
     else if (e.key === '3') this.handlers.onSkill('boom', this.pointerDir());
   };
@@ -141,6 +183,95 @@ export class PointerProvider {
     return (px / dt) * worldPerPx;
   }
 
+  /** 开始捏压：按住超过 holdMs 后按 tick 推进入参，到 1 就爆炸 */
+  startSqueeze(worldDir, x, y) {
+    this.cancelSqueeze();
+    this.squeeze = { dir: worldDir.clone(), x, y, start: performance.now() };
+    this.squeezeTimer = window.setInterval(this.squeezeTick, SQUEEZE.tickMs);
+  }
+
+  squeezeTick = () => {
+    const s = this.squeeze;
+    if (!s) return;
+    const elapsed = performance.now() - s.start;
+    if (elapsed < SQUEEZE.holdMs) return;
+
+    const span = Math.max(1, SQUEEZE.limitMs - SQUEEZE.holdMs);
+    const progress = Math.min(1, (elapsed - SQUEEZE.holdMs) / span);
+    this.handlers.onSqueeze(s.dir, progress);
+
+    if (progress >= 1) {
+      this.handlers.onSqueezeBurst(s.dir);
+      this.cancelSqueeze();
+    }
+  };
+
+  cancelSqueeze() {
+    if (this.squeezeTimer) {
+      window.clearInterval(this.squeezeTimer);
+      this.squeezeTimer = 0;
+    }
+    const had = !!this.squeeze;
+    this.squeeze = null;
+    if (had && this.handlers.onSqueezeEnd) this.handlers.onSqueezeEnd();
+  }
+
+  /** 星球在屏幕上的投影中心与半径（像素），用于判断“向外拉” */
+  planetScreen() {
+    const rect = this.canvas.getBoundingClientRect();
+    const project = (v) => {
+      const p = v.project(this.camera);
+      return {
+        x: (p.x * 0.5 + 0.5) * rect.width + rect.left,
+        y: (-p.y * 0.5 + 0.5) * rect.height + rect.top,
+      };
+    };
+    const center = new THREE.Vector3();
+    this.planet.mesh.getWorldPosition(center);
+    const c = project(center.clone());
+    const right = new THREE.Vector3()
+      .setFromMatrixColumn(this.camera.matrixWorld, 0)
+      .normalize()
+      .multiplyScalar(PLANET_RADIUS);
+    const edge = project(center.clone().add(right));
+    return { x: c.x, y: c.y, r: Math.max(8, Math.hypot(edge.x - c.x, edge.y - c.y)) };
+  }
+
+  /** 指针拖出球体且向外 → 进入拉伸 */
+  tryStartStretch(e) {
+    if (!this.stackDir) return;
+    const ps = this.planetScreen();
+    const dist = Math.hypot(e.clientX - ps.x, e.clientY - ps.y);
+    if (dist < ps.r * STRETCH.startRadius) return;
+    this.cancelSqueeze();
+    this.stretch = { dir: this.stackDir.clone(), progress: 0 };
+    this.handlers.onStretch(this.stretch.dir, 0);
+  }
+
+  updateStretch(e) {
+    // 指针回到球面：结束拉伸，之后继续按堆叠处理
+    if (this.pick()) {
+      this.cancelStretch();
+      return;
+    }
+    const ps = this.planetScreen();
+    const dist = Math.hypot(e.clientX - ps.x, e.clientY - ps.y);
+    const progress = Math.min(1, Math.max(0, (dist / ps.r - STRETCH.startRadius) / STRETCH.limitSpan));
+    if (progress <= this.stretch.progress) return;
+    this.stretch.progress = progress;
+    this.handlers.onStretch(this.stretch.dir, progress);
+    if (progress >= 1) {
+      this.handlers.onStretchBurst(this.stretch.dir);
+      this.cancelStretch();
+    }
+  }
+
+  cancelStretch() {
+    if (!this.stretch) return;
+    this.stretch = null;
+    if (this.handlers.onStretchEnd) this.handlers.onStretchEnd();
+  }
+
   updateNdc(e) {
     const r = this.canvas.getBoundingClientRect();
     this.ndc.set(
@@ -150,6 +281,8 @@ export class PointerProvider {
   }
 
   dispose() {
+    this.cancelSqueeze();
+    this.cancelStretch();
     this.canvas.removeEventListener('pointerdown', this.onDown);
     this.canvas.removeEventListener('pointermove', this.onMove);
     this.canvas.removeEventListener('pointerup', this.onUp);

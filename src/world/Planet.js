@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MAX_HEIGHT, MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SHEAR } from '../core/config.js';
+import { MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SHEAR } from '../core/config.js';
 import { buildChunk, chunkBlockSize, normalAt } from './chunkMath.js';
 import { createClayTexture } from './clayMaterial.js';
 
@@ -32,10 +32,21 @@ export const MAX_CHUNKS_PER_FRAME = 2;
 const WORKER_TIMEOUT_MS = 2500;
 
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
+const TAU = Math.PI * 2;
 
-// 复用临时向量，避免每次形变时分配
+// 复用临时向量，避免每次形变/采样时分配
 const _dir = new THREE.Vector3();
 const _zAxis = new THREE.Vector3(0, 0, 1);
+const _sampleDir = new THREE.Vector3();
+const _nDir = new THREE.Vector3();
+const _t1 = new THREE.Vector3();
+const _t2 = new THREE.Vector3();
+const _pA = new THREE.Vector3();
+const _pB = new THREE.Vector3();
+const _pC = new THREE.Vector3();
+const _pD = new THREE.Vector3();
+const _e = new THREE.Vector3();
+const _s = new THREE.Vector3();
 
 export class Planet {
   constructor() {
@@ -110,7 +121,7 @@ export class Planet {
         Math.sin(x * 6.1) * Math.sin(y * 5.3) * Math.sin(z * 6.7) * 0.034 +
         Math.sin(x * 2.3 + z * 1.7) * 0.02 +
         Math.sin(y * 3.1 + x * 1.3) * 0.013;
-      const hh = clamp(n, MIN_HEIGHT, MAX_HEIGHT * 0.55);
+      const hh = Math.max(MIN_HEIGHT, n);
       this.baseHeights[i] = hh;
       this.heights[i] = hh;
     }
@@ -311,8 +322,12 @@ export class Planet {
         if (dot < cosReach) continue;
         const ang = Math.acos(clamp(dot, -1, 1));
         const t = ang / reach;
-        const falloff = Math.cos(t * Math.PI * 0.5) ** 2;
-        const next = clamp(h[i] + amount * falloff, MIN_HEIGHT, MAX_HEIGHT);
+        const smooth = Math.cos(t * Math.PI * 0.5) ** 2;
+        // 挖掘时把连续坡度量化成台阶：坑壁/坑底是有棱有角的断面，
+        // 而不是奶油一样圆滑的碗。小幅堆叠和捏压仍走连续平滑。
+        const falloff = amount < -0.02 ? Math.round(smooth * 8) / 8 : smooth;
+        // 高度无上限：土可以一直堆高；只保留球心下限防止穿过星球中心
+        const next = Math.max(MIN_HEIGHT, h[i] + amount * falloff);
         if (next === h[i]) continue;
         h[i] = next;
         changedIdx.push(i);
@@ -592,6 +607,73 @@ export class Planet {
   /** Q 弹：受击压扁回弹 */
   bounce(strength) {
     this.squashVel += strength;
+  }
+
+  /**
+   * 高度场双线性采样（星球本地方向）。dir 不必归一化。
+   * 网格与 SphereGeometry 一致：row = θ/π·RINGS，col = φ/2π·SEGMENTS，φ = atan2(z, -x)。
+   */
+  heightAt(dir) {
+    const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    const theta = Math.acos(clamp(dir.y / len, -1, 1));
+    const phi = Math.atan2(dir.z, -dir.x);
+    const rowF = clamp((theta / Math.PI) * RINGS, 0, RINGS - 1e-6);
+    const colF = ((phi < 0 ? phi + TAU : phi) / TAU) * SEGMENTS;
+    const r0 = Math.floor(rowF);
+    const c0 = Math.min(SEGMENTS - 1, Math.floor(colF));
+    const u = rowF - r0;
+    const v = colF - c0;
+    const h = this.heights;
+    const i00 = r0 * COLS + c0;
+    const i01 = i00 + 1;
+    const i10 = (r0 + 1) * COLS + c0;
+    const i11 = i10 + 1;
+    const top = h[i00] * (1 - v) + h[i01] * v;
+    const bottom = h[i10] * (1 - v) + h[i11] * v;
+    return top * (1 - u) + bottom * u;
+  }
+
+  /**
+   * 沿 dir 的可视表面半径（世界坐标）。把 squash 造成的 mesh.scale 一起算进去，
+   * 这样星球被砸扁/拉长时小人也跟着贴面，而不是悬空或陷进去。
+   */
+  surfaceRadius(dir) {
+    const sx = this.mesh ? this.mesh.scale.x : 1;
+    const sy = this.mesh ? this.mesh.scale.y : 1;
+    const sz = this.mesh ? this.mesh.scale.z : sx;
+    const qx = dir.x / sx;
+    const qy = dir.y / sy;
+    const qz = dir.z / sz;
+    const qlen = Math.hypot(qx, qy, qz);
+    if (qlen < 1e-8) return PLANET_RADIUS;
+    _sampleDir.set(qx / qlen, qy / qlen, qz / qlen);
+    return (PLANET_RADIUS + this.heightAt(_sampleDir)) / qlen;
+  }
+
+  /** 世界空间表面法线（高度场 + squash 的有限差分），供小人站立姿态对齐 */
+  surfaceNormal(dir, out = new THREE.Vector3()) {
+    const d = _nDir.copy(dir).normalize();
+    _t1.set(0, 1, 0).cross(d);
+    if (_t1.lengthSq() < 1e-8) _t1.set(1, 0, 0).cross(d);
+    if (_t1.lengthSq() < 1e-8) _t1.set(1, 0, 0);
+    _t1.normalize();
+    _t2.crossVectors(d, _t1).normalize();
+
+    const eps = 0.012;
+    _pA.copy(d).addScaledVector(_t1, eps).normalize();
+    _pA.multiplyScalar(this.surfaceRadius(_pA));
+    _pB.copy(d).addScaledVector(_t1, -eps).normalize();
+    _pB.multiplyScalar(this.surfaceRadius(_pB));
+    _pC.copy(d).addScaledVector(_t2, eps).normalize();
+    _pC.multiplyScalar(this.surfaceRadius(_pC));
+    _pD.copy(d).addScaledVector(_t2, -eps).normalize();
+    _pD.multiplyScalar(this.surfaceRadius(_pD));
+
+    _e.subVectors(_pA, _pB);
+    _s.subVectors(_pC, _pD);
+    out.crossVectors(_s, _e);
+    if (out.dot(d) < 0) out.negate();
+    return out.normalize();
   }
 
   update(dt) {
