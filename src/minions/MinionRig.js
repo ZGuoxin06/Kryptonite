@@ -19,22 +19,22 @@ const B = {
 };
 
 const BONES = [
-  ['hips', new THREE.Vector3(0, 0.050, 0)],
-  ['spine', new THREE.Vector3(0, 0.015, 0)],
-  ['chest', new THREE.Vector3(0, 0.025, 0)],
-  ['head', new THREE.Vector3(0, 0.018, 0)],
-  ['shL', new THREE.Vector3(-0.011, 0.008, 0)],
-  ['elL', new THREE.Vector3(0, -0.030, 0)],
-  ['haL', new THREE.Vector3(0, -0.034, 0)],
-  ['shR', new THREE.Vector3(0.011, 0.008, 0)],
-  ['elR', new THREE.Vector3(0, -0.030, 0)],
-  ['haR', new THREE.Vector3(0, -0.034, 0)],
-  ['hiL', new THREE.Vector3(-0.006, 0.002, 0)],
-  ['knL', new THREE.Vector3(0, -0.024, 0)],
-  ['anL', new THREE.Vector3(0, -0.020, 0)],
-  ['hiR', new THREE.Vector3(0.006, 0.002, 0)],
-  ['knR', new THREE.Vector3(0, -0.024, 0)],
-  ['anR', new THREE.Vector3(0, -0.020, 0)],
+  ['hips', new THREE.Vector3(0, 0.045, 0)],
+  ['spine', new THREE.Vector3(0, 0.018, 0)],
+  ['chest', new THREE.Vector3(0, 0.020, 0)],
+  ['head', new THREE.Vector3(0, 0.017, 0)],
+  ['shL', new THREE.Vector3(-0.017, 0.001, 0)],
+  ['elL', new THREE.Vector3(-0.011, -0.026, 0)],
+  ['haL', new THREE.Vector3(-0.002, -0.028, 0)],
+  ['shR', new THREE.Vector3(0.017, 0.001, 0)],
+  ['elR', new THREE.Vector3(0.011, -0.026, 0)],
+  ['haR', new THREE.Vector3(0.002, -0.028, 0)],
+  ['hiL', new THREE.Vector3(-0.007, 0.002, 0)],
+  ['knL', new THREE.Vector3(-0.002, -0.021, 0)],
+  ['anL', new THREE.Vector3(0, -0.016, 0)],
+  ['hiR', new THREE.Vector3(0.007, 0.002, 0)],
+  ['knR', new THREE.Vector3(0.002, -0.021, 0)],
+  ['anR', new THREE.Vector3(0, -0.016, 0)],
 ];
 
 const bodyMatCache = ['#e9dfcf', '#e3d7c3', '#eee4d6'].map(
@@ -76,9 +76,9 @@ function blend(a, b, u) {
 }
 
 function torsoWeights(y) {
-  if (y < 0.065) return blend(B.hips, B.spine, (y - 0.050) / 0.015);
-  if (y < 0.090) return blend(B.spine, B.chest, (y - 0.065) / 0.025);
-  return blend(B.chest, B.head, (y - 0.090) / 0.020);
+  if (y < 0.063) return blend(B.hips, B.spine, (y - 0.045) / 0.018);
+  if (y < 0.083) return blend(B.spine, B.chest, (y - 0.063) / 0.020);
+  return blend(B.chest, B.head, (y - 0.083) / 0.017);
 }
 
 function armWeights(t, side) {
@@ -124,31 +124,31 @@ function sdCapsule(x, y, z, ax, ay, az, bx, by, bz, r) {
   return Math.hypot(x - (ax + abx * t), y - (ay + aby * t), z - (az + abz * t)) - r;
 }
 function sdArm(x, y, z, side) {
-  const shx = side * 0.0110, shy = 0.0970;
-  const elx = side * 0.0205, ely = 0.0680;
-  const hax = side * 0.0220, hay = 0.0340;
-  let d = sdCapsule(x, y, z, shx, shy, 0, elx, ely, 0.003, 0.0052);
-  d = smin(d, sdCapsule(x, y, z, elx, ely, 0.003, hax, hay, 0.003, 0.0042), 0.003);
-  d = smin(d, sdSphere(x, y, z, hax, hay, 0.003, 0.0052), 0.003);
+  const shx = side * 0.0170, shy = 0.0840;
+  const elx = side * 0.0280, ely = 0.0580;
+  const hax = side * 0.0300, hay = 0.0300;
+  let d = sdCapsule(x, y, z, shx, shy, 0, elx, ely, 0.002, 0.0075);
+  d = smin(d, sdCapsule(x, y, z, elx, ely, 0.002, hax, hay, 0.002, 0.0065), 0.004);
+  d = smin(d, sdSphere(x, y, z, hax, hay, 0.002, 0.0080), 0.004);
   return d;
 }
 function sdLeg(x, y, z, side) {
-  const hix = side * 0.0060, hiy = 0.0510;
-  const knx = side * 0.0080, kny = 0.0280;
-  const anx = side * 0.0080, any = 0.0080;
-  let d = sdCapsule(x, y, z, hix, hiy, 0, knx, kny, 0, 0.0062);
-  d = smin(d, sdCapsule(x, y, z, knx, kny, 0, anx, any, 0.002, 0.0048), 0.003);
-  d = smin(d, sdEllipsoid(x, y, z, anx, 0.0060, 0.0100, 0.0052, 0.0040, 0.0070), 0.003);
+  const hix = side * 0.0070, hiy = 0.0470;
+  const knx = side * 0.0090, kny = 0.0260;
+  const anx = side * 0.0090, any = 0.0100;
+  let d = sdCapsule(x, y, z, hix, hiy, 0, knx, kny, 0, 0.0085);
+  d = smin(d, sdCapsule(x, y, z, knx, kny, 0, anx, any, 0.002, 0.0070), 0.005);
+  d = smin(d, sdEllipsoid(x, y, z, anx, 0.0060, 0.0080, 0.0080, 0.0060, 0.0110), 0.005);
   return d;
 }
 function sdHuman(x, y, z) {
   // 瘦长连体服：骨盆/腰/胸/肩/颈/头平滑并集
-  let d = sdSphere(x, y, z, 0, 0.0520, 0, 0.0105);
-  d = smin(d, sdSphere(x, y, z, 0, 0.0660, 0, 0.0083), 0.005);
-  d = smin(d, sdSphere(x, y, z, 0, 0.0860, 0, 0.0105), 0.005);
-  d = smin(d, sdEllipsoid(x, y, z, 0, 0.0970, 0, 0.0118, 0.0082, 0.0098), 0.005);
-  d = smin(d, sdSphere(x, y, z, 0, 0.1060, 0, 0.0062), 0.005);
-  d = smin(d, sdEllipsoid(x, y, z, 0, 0.1220, 0, 0.0148, 0.0160, 0.0138), 0.006);
+  let d = sdSphere(x, y, z, 0, 0.0450, 0, 0.0140);
+  d = smin(d, sdSphere(x, y, z, 0, 0.0600, 0, 0.0130), 0.007);
+  d = smin(d, sdSphere(x, y, z, 0, 0.0780, 0, 0.0145), 0.007);
+  d = smin(d, sdEllipsoid(x, y, z, 0, 0.0870, 0, 0.0165, 0.0100, 0.0125), 0.007);
+  d = smin(d, sdSphere(x, y, z, 0, 0.0980, 0, 0.0080), 0.007);
+  d = smin(d, sdEllipsoid(x, y, z, 0, 0.1080, 0, 0.0165, 0.0170, 0.0155), 0.008);
   d = smin(d, sdArm(x, y, z, -1), 0.0045);
   d = smin(d, sdArm(x, y, z, 1), 0.0045);
   d = smin(d, sdLeg(x, y, z, -1), 0.0045);
@@ -157,10 +157,10 @@ function sdHuman(x, y, z) {
 }
 
 function buildOnesieGeometry() {
-  const minX = -0.032, maxX = 0.032;
-  const minY = -0.004, maxY = 0.146;
-  const minZ = -0.030, maxZ = 0.030;
-  const nx = 44, ny = 128, nz = 30;
+  const minX = -0.040, maxX = 0.040;
+  const minY = -0.004, maxY = 0.132;
+  const minZ = -0.032, maxZ = 0.032;
+  const nx = 48, ny = 120, nz = 30;
   const sx = (maxX - minX) / nx;
   const sy = (maxY - minY) / ny;
   const sz = (maxZ - minZ) / nz;
@@ -305,7 +305,7 @@ function buildOnesieGeometry() {
     [B.hips, rest.hips, rest.spine],
     [B.spine, rest.spine, rest.chest],
     [B.chest, rest.chest, rest.head],
-    [B.head, rest.head, new THREE.Vector3(0, 0.142, 0)],
+    [B.head, rest.head, new THREE.Vector3(0, 0.128, 0)],
     [B.chest, rest.chest, rest.shL],
     [B.shL, rest.shL, rest.elL],
     [B.elL, rest.elL, rest.haL],
@@ -527,7 +527,7 @@ export function attachCarry(rig) {
     new THREE.IcosahedronGeometry(0.021, 0),
     new THREE.MeshStandardMaterial({ color: '#8b6a4e', roughness: 0.82, flatShading: true }),
   );
-  mesh.position.set(0, 0.074, 0.030);
+  mesh.position.set(0, 0.068, 0.030);
   mesh.scale.set(1, 0.92, 0.92);
   rig.bodyRig.add(mesh);
   rig.carry = mesh;
