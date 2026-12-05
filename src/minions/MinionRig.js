@@ -1,107 +1,363 @@
 import * as THREE from 'three';
 
 /**
- * W4 · 小人程序化骨架（视觉层）。
+ * W4 · 小人视觉层：单张蒙皮连体服（SkinnedMesh）。
  *
- * Human: Fall Flat 方向：圆头 + 胶囊躯干 + 两段式手臂/腿 + 弹簧-阻尼关节链。
- * 职责：共享几何/材质、骨架创建、关节弹簧积分、squash & stretch、抱块/拖尾。
- * 不涉及 AI 状态、飞行积分、五池记账——那些在 MinionSystem / MinionFlight。
+ * 躯干/头/手臂/腿合并成一张几何，16 根骨骼 + 平滑权重；
+ * 膝/肘不再是独立刚性网格，弯折由同一张表面连续变形。
+ * 外观：瘦长、无眼、小扁椭圆头、橡胶材质；动作/受击/飞行/搬运逻辑不变。
  */
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
-/** 合并同材质小几何（实心色，不需要 uv），减少 draw call */
-function mergeGeos(parts) {
-  const positions = [];
-  const normals = [];
-  const indices = [];
-  let base = 0;
-  for (const part of parts) {
-    const g = part.geo.clone();
-    if (part.scale) g.scale(part.scale[0], part.scale[1], part.scale[2]);
-    if (part.pos) g.translate(part.pos[0], part.pos[1], part.pos[2]);
-    const p = g.attributes.position.array;
-    const n = g.attributes.normal.array;
-    for (let i = 0; i < p.length; i++) positions.push(p[i]);
-    for (let i = 0; i < n.length; i++) normals.push(n[i]);
-    const count = g.attributes.position.count;
-    if (g.index) {
-      const idx = g.index.array;
-      for (let i = 0; i < idx.length; i++) indices.push(idx[i] + base);
-    } else {
-      for (let i = 0; i < count; i++) indices.push(i + base);
-    }
-    base += count;
-    g.dispose();
+const B = {
+  hips: 0, spine: 1, chest: 2, head: 3,
+  shL: 4, elL: 5, haL: 6,
+  shR: 7, elR: 8, haR: 9,
+  hiL: 10, knL: 11, anL: 12,
+  hiR: 13, knR: 14, anR: 15,
+};
+
+const BONES = [
+  ['hips', new THREE.Vector3(0, 0.050, 0)],
+  ['spine', new THREE.Vector3(0, 0.015, 0)],
+  ['chest', new THREE.Vector3(0, 0.025, 0)],
+  ['head', new THREE.Vector3(0, 0.018, 0)],
+  ['shL', new THREE.Vector3(-0.011, 0.008, 0)],
+  ['elL', new THREE.Vector3(0, -0.030, 0)],
+  ['haL', new THREE.Vector3(0, -0.034, 0)],
+  ['shR', new THREE.Vector3(0.011, 0.008, 0)],
+  ['elR', new THREE.Vector3(0, -0.030, 0)],
+  ['haR', new THREE.Vector3(0, -0.034, 0)],
+  ['hiL', new THREE.Vector3(-0.006, 0.002, 0)],
+  ['knL', new THREE.Vector3(0, -0.024, 0)],
+  ['anL', new THREE.Vector3(0, -0.020, 0)],
+  ['hiR', new THREE.Vector3(0.006, 0.002, 0)],
+  ['knR', new THREE.Vector3(0, -0.024, 0)],
+  ['anR', new THREE.Vector3(0, -0.020, 0)],
+];
+
+const bodyMatCache = ['#e9dfcf', '#e3d7c3', '#eee4d6'].map(
+  (c) => new THREE.MeshPhysicalMaterial({
+    color: c,
+    roughness: 0.41,
+    metalness: 0,
+    clearcoat: 0.28,
+    clearcoatRoughness: 0.5,
+    sheen: 0.45,
+    sheenColor: new THREE.Color('#fff1dc'),
+    sheenRoughness: 0.8,
+    specularIntensity: 0.6,
+    emissive: new THREE.Color('#2b1d12'),
+    emissiveIntensity: 0.045,
+  }),
+);
+
+function pushSkin(skinIndex, skinWeight, w) {
+  const entries = Object.entries(w)
+    .filter(([, v]) => v > 0.0001)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4);
+  let sum = entries.reduce((n, [, v]) => n + v, 0);
+  if (sum <= 0) {
+    entries.length = 0;
+    sum = 1;
   }
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  out.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  out.setIndex(indices);
-  out.computeBoundingSphere();
-  return out;
+  for (let i = 0; i < 4; i++) {
+    const e = entries[i];
+    skinIndex.push(e ? Number(e[0]) : 0);
+    skinWeight.push(e ? e[1] / sum : 0);
+  }
 }
 
-const SHARED = {
-  // 连体服：躯干带颈托，四肢带肩/肘/髋/膝关节球；关节藏在圆润过渡里
-  torsoGeo: mergeGeos([
-    { geo: new THREE.CapsuleGeometry(0.0165, 0.024, 4, 10) },
-    // 颈托 + 肩窝 + 胯部圆润过渡：把四肢接缝藏进连体服的球面里
-    { geo: new THREE.SphereGeometry(0.0130, 10, 8), pos: [0, 0.019, 0] },
-    { geo: new THREE.SphereGeometry(0.0095, 8, 6), pos: [0.016, 0.017, 0] },
-    { geo: new THREE.SphereGeometry(0.0095, 8, 6), pos: [-0.016, 0.017, 0] },
-    { geo: new THREE.SphereGeometry(0.0108, 8, 6), pos: [0.009, -0.012, 0] },
-    { geo: new THREE.SphereGeometry(0.0108, 8, 6), pos: [-0.009, -0.012, 0] },
-  ]),
-  // 头略小、略扁偏椭；无眼，保持整件式布偶的干净轮廓
-  headGeo: mergeGeos([
-    { geo: new THREE.SphereGeometry(0.0178, 16, 12), scale: [1, 0.86, 0.94] },
-  ]),
-  upperArmGeo: mergeGeos([
-    { geo: new THREE.CapsuleGeometry(0.0060, 0.012, 4, 8) },
-    { geo: new THREE.SphereGeometry(0.0078, 8, 6) },
-  ]),
-  // 前臂 + 肘球 + 手、小腿 + 膝球 + 脚 各自合并为一个 mesh
-  foreArmGeo: mergeGeos([
-    { geo: new THREE.CapsuleGeometry(0.0052, 0.010, 4, 8) },
-    { geo: new THREE.SphereGeometry(0.0065, 6, 6), pos: [0, -0.010, 0] },
-  ]),
-  thighGeo: mergeGeos([
-    { geo: new THREE.CapsuleGeometry(0.0070, 0.008, 4, 8) },
-    { geo: new THREE.SphereGeometry(0.0095, 8, 6) },
-  ]),
-  shinGeo: mergeGeos([
-    { geo: new THREE.CapsuleGeometry(0.0062, 0.008, 4, 8) },
-    { geo: new THREE.SphereGeometry(0.0068, 6, 6), pos: [0, -0.010, 0.003], scale: [1, 0.75, 1.35] },
-  ]),
-  carryGeo: new THREE.IcosahedronGeometry(0.022, 0),
-  carryMat: new THREE.MeshStandardMaterial({ color: '#8b6a4e', roughness: 0.82, flatShading: true }),
-  // 橡胶连体服：低清漆 + 柔和高光/缎面 sheen，偏哑光，不塑料
-  bodyMats: ['#ece2d1', '#e6dac6', '#f0e7d8'].map(
-    (c) => new THREE.MeshPhysicalMaterial({
-      color: c,
-      roughness: 0.41,
-      metalness: 0,
-      clearcoat: 0.28,
-      clearcoatRoughness: 0.5,
-      sheen: 0.45,
-      sheenColor: new THREE.Color('#fff1dc'),
-      sheenRoughness: 0.8,
-      specularIntensity: 0.6,
-      emissive: new THREE.Color('#2b1d12'),
-      emissiveIntensity: 0.045,
-    }),
-  ),
-  trailGeo: new THREE.ConeGeometry(0.008, 0.06, 6),
-  trailMat: new THREE.MeshBasicMaterial({
-    color: '#9fd8ff',
-    transparent: true,
-    opacity: 0.32,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-  }),
-};const JOINTS = [
+function blend(a, b, u) {
+  const t = clamp(u, 0, 1);
+  return { [a]: 1 - t, [b]: t };
+}
+
+function torsoWeights(y) {
+  if (y < 0.065) return blend(B.hips, B.spine, (y - 0.050) / 0.015);
+  if (y < 0.090) return blend(B.spine, B.chest, (y - 0.065) / 0.025);
+  return blend(B.chest, B.head, (y - 0.090) / 0.020);
+}
+
+function armWeights(t, side) {
+  const sh = side < 0 ? B.shL : B.shR;
+  const el = side < 0 ? B.elL : B.elR;
+  const ha = side < 0 ? B.haL : B.haR;
+  if (t < 0.12) return { [B.chest]: 0.4 * (1 - t / 0.12), [sh]: 1 - 0.4 * (1 - t / 0.12) };
+  if (t < 0.32) return { [sh]: 1 };
+  if (t < 0.50) return blend(sh, el, (t - 0.32) / 0.18);
+  if (t < 0.80) return { [el]: 1 };
+  if (t < 0.95) return blend(el, ha, (t - 0.80) / 0.15);
+  return { [ha]: 1 };
+}
+
+function legWeights(t, side) {
+  const hi = side < 0 ? B.hiL : B.hiR;
+  const kn = side < 0 ? B.knL : B.knR;
+  const an = side < 0 ? B.anL : B.anR;
+  if (t < 0.10) return { [B.hips]: 0.35 * (1 - t / 0.10), [hi]: 1 - 0.35 * (1 - t / 0.10) };
+  if (t < 0.35) return { [hi]: 1 };
+  if (t < 0.55) return blend(hi, kn, (t - 0.35) / 0.20);
+  if (t < 0.75) return { [kn]: 1 };
+  if (t < 0.90) return blend(kn, an, (t - 0.75) / 0.15);
+  return { [an]: 1 };
+}
+
+function smin(a, b, k) {
+  const h = clamp(0.5 + 0.5 * (b - a) / k, 0, 1);
+  return b * (1 - h) + a * h - k * h * (1 - h);
+}
+function sdSphere(x, y, z, cx, cy, cz, r) {
+  return Math.hypot(x - cx, y - cy, z - cz) - r;
+}
+function sdEllipsoid(x, y, z, cx, cy, cz, rx, ry, rz) {
+  const qx = (x - cx) / rx, qy = (y - cy) / ry, qz = (z - cz) / rz;
+  return (Math.sqrt(qx * qx + qy * qy + qz * qz) - 1) * Math.min(rx, ry, rz);
+}
+function sdCapsule(x, y, z, ax, ay, az, bx, by, bz, r) {
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const apx = x - ax, apy = y - ay, apz = z - az;
+  const den = abx * abx + aby * aby + abz * abz || 1e-9;
+  const t = clamp((apx * abx + apy * aby + apz * abz) / den, 0, 1);
+  return Math.hypot(x - (ax + abx * t), y - (ay + aby * t), z - (az + abz * t)) - r;
+}
+function sdArm(x, y, z, side) {
+  const shx = side * 0.0110, shy = 0.0970;
+  const elx = side * 0.0205, ely = 0.0680;
+  const hax = side * 0.0220, hay = 0.0340;
+  let d = sdCapsule(x, y, z, shx, shy, 0, elx, ely, 0.003, 0.0052);
+  d = smin(d, sdCapsule(x, y, z, elx, ely, 0.003, hax, hay, 0.003, 0.0042), 0.003);
+  d = smin(d, sdSphere(x, y, z, hax, hay, 0.003, 0.0052), 0.003);
+  return d;
+}
+function sdLeg(x, y, z, side) {
+  const hix = side * 0.0060, hiy = 0.0510;
+  const knx = side * 0.0080, kny = 0.0280;
+  const anx = side * 0.0080, any = 0.0080;
+  let d = sdCapsule(x, y, z, hix, hiy, 0, knx, kny, 0, 0.0062);
+  d = smin(d, sdCapsule(x, y, z, knx, kny, 0, anx, any, 0.002, 0.0048), 0.003);
+  d = smin(d, sdEllipsoid(x, y, z, anx, 0.0060, 0.0100, 0.0052, 0.0040, 0.0070), 0.003);
+  return d;
+}
+function sdHuman(x, y, z) {
+  // 瘦长连体服：骨盆/腰/胸/肩/颈/头平滑并集
+  let d = sdSphere(x, y, z, 0, 0.0520, 0, 0.0105);
+  d = smin(d, sdSphere(x, y, z, 0, 0.0660, 0, 0.0083), 0.005);
+  d = smin(d, sdSphere(x, y, z, 0, 0.0860, 0, 0.0105), 0.005);
+  d = smin(d, sdEllipsoid(x, y, z, 0, 0.0970, 0, 0.0118, 0.0082, 0.0098), 0.005);
+  d = smin(d, sdSphere(x, y, z, 0, 0.1060, 0, 0.0062), 0.005);
+  d = smin(d, sdEllipsoid(x, y, z, 0, 0.1220, 0, 0.0148, 0.0160, 0.0138), 0.006);
+  d = smin(d, sdArm(x, y, z, -1), 0.0045);
+  d = smin(d, sdArm(x, y, z, 1), 0.0045);
+  d = smin(d, sdLeg(x, y, z, -1), 0.0045);
+  d = smin(d, sdLeg(x, y, z, 1), 0.0045);
+  return d;
+}
+
+function buildOnesieGeometry() {
+  const minX = -0.032, maxX = 0.032;
+  const minY = -0.004, maxY = 0.146;
+  const minZ = -0.030, maxZ = 0.030;
+  const nx = 44, ny = 128, nz = 30;
+  const sx = (maxX - minX) / nx;
+  const sy = (maxY - minY) / ny;
+  const sz = (maxZ - minZ) / nz;
+  const gx = nx + 1, gy = ny + 1, gz = nz + 1;
+  const vals = new Float32Array(gx * gy * gz);
+  const gidx = (i, j, k) => (i * gy + j) * gz + k;
+
+  for (let i = 0; i < gx; i++) {
+    const x = minX + i * sx;
+    for (let j = 0; j < gy; j++) {
+      const y = minY + j * sy;
+      for (let k = 0; k < gz; k++) {
+        const z = minZ + k * sz;
+        vals[gidx(i, j, k)] = sdHuman(x, y, z);
+      }
+    }
+  }
+
+  const cellVert = new Int32Array(nx * ny * nz).fill(-1);
+  const cidx = (i, j, k) => (i * ny + j) * nz + k;
+  const pos = [];
+  const idx = [];
+
+  const corners = [
+    [0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0],
+    [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1],
+  ];
+  const edges = [
+    [0, 1], [1, 3], [3, 2], [2, 0],
+    [4, 5], [5, 7], [7, 6], [6, 4],
+    [0, 4], [1, 5], [2, 6], [3, 7],
+  ];
+
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      for (let k = 0; k < nz; k++) {
+        const v = [];
+        let neg = false, posv = false;
+        for (let c = 0; c < 8; c++) {
+          const cc = corners[c];
+          const value = vals[gidx(i + cc[0], j + cc[1], k + cc[2])];
+          v.push(value);
+          if (value < 0) neg = true; else posv = true;
+        }
+        if (!neg || !posv) continue;
+
+        let ax = 0, ay = 0, az = 0, n = 0;
+        for (const [a, b] of edges) {
+          const va = v[a], vb = v[b];
+          if ((va < 0) === (vb < 0)) continue;
+          const t = va / (va - vb);
+          const ca = corners[a], cb = corners[b];
+          ax += (ca[0] + (cb[0] - ca[0]) * t) * sx + i * sx + minX;
+          ay += (ca[1] + (cb[1] - ca[1]) * t) * sy + j * sy + minY;
+          az += (ca[2] + (cb[2] - ca[2]) * t) * sz + k * sz + minZ;
+          n++;
+        }
+        if (!n) continue;
+        cellVert[cidx(i, j, k)] = pos.length / 3;
+        pos.push(ax / n, ay / n, az / n);
+      }
+    }
+  }
+
+  const addQuad = (a, b, c, d, flip) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (flip) { const t = b; b = d; d = t; }
+    idx.push(a, b, c, a, c, d);
+  };
+
+  for (let i = 0; i < nx; i++) {
+    for (let j = 1; j < ny; j++) {
+      for (let k = 1; k < nz; k++) {
+        const v0 = vals[gidx(i, j, k)];
+        const v1 = vals[gidx(i + 1, j, k)];
+        if ((v0 < 0) === (v1 < 0)) continue;
+        addQuad(
+          cellVert[cidx(i, j - 1, k - 1)],
+          cellVert[cidx(i, j, k - 1)],
+          cellVert[cidx(i, j, k)],
+          cellVert[cidx(i, j - 1, k)],
+          v0 > 0,
+        );
+      }
+    }
+  }
+  for (let i = 1; i < nx; i++) {
+    for (let j = 0; j < ny; j++) {
+      for (let k = 1; k < nz; k++) {
+        const v0 = vals[gidx(i, j, k)];
+        const v1 = vals[gidx(i, j + 1, k)];
+        if ((v0 < 0) === (v1 < 0)) continue;
+        addQuad(
+          cellVert[cidx(i - 1, j, k - 1)],
+          cellVert[cidx(i - 1, j, k)],
+          cellVert[cidx(i, j, k)],
+          cellVert[cidx(i, j, k - 1)],
+          v0 > 0,
+        );
+      }
+    }
+  }
+  for (let i = 1; i < nx; i++) {
+    for (let j = 1; j < ny; j++) {
+      for (let k = 0; k < nz; k++) {
+        const v0 = vals[gidx(i, j, k)];
+        const v1 = vals[gidx(i, j, k + 1)];
+        if ((v0 < 0) === (v1 < 0)) continue;
+        addQuad(
+          cellVert[cidx(i - 1, j - 1, k)],
+          cellVert[cidx(i, j - 1, k)],
+          cellVert[cidx(i, j, k)],
+          cellVert[cidx(i - 1, j, k)],
+          v0 > 0,
+        );
+      }
+    }
+  }
+
+  // 轻度 Laplacian 平滑：削掉 Surface Nets 的台阶感
+  const vertCount = pos.length / 3;
+  const adj = Array.from({ length: vertCount }, () => []);
+  for (let i = 0; i < idx.length; i += 3) {
+    const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+    adj[a].push(b, c); adj[b].push(a, c); adj[c].push(a, b);
+  }
+  for (let it = 0; it < 2; it++) {
+    const next = new Float32Array(pos.length);
+    for (let v = 0; v < vertCount; v++) {
+      const nb = adj[v];
+      if (!nb.length) { next[v * 3] = pos[v * 3]; next[v * 3 + 1] = pos[v * 3 + 1]; next[v * 3 + 2] = pos[v * 3 + 2]; continue; }
+      let sx = pos[v * 3] * 0.45, sy = pos[v * 3 + 1] * 0.45, sz = pos[v * 3 + 2] * 0.45;
+      for (const j of nb) { sx += pos[j * 3] * 0.55 / nb.length; sy += pos[j * 3 + 1] * 0.55 / nb.length; sz += pos[j * 3 + 2] * 0.55 / nb.length; }
+      next[v * 3] = sx; next[v * 3 + 1] = sy; next[v * 3 + 2] = sz;
+    }
+    pos.length = 0;
+    for (let i = 0; i < next.length; i++) pos.push(next[i]);
+  }
+
+  const rest = Object.fromEntries(BONES.map(([n, v]) => [n, v]));
+  const segs = [
+    [B.hips, rest.hips, rest.spine],
+    [B.spine, rest.spine, rest.chest],
+    [B.chest, rest.chest, rest.head],
+    [B.head, rest.head, new THREE.Vector3(0, 0.142, 0)],
+    [B.chest, rest.chest, rest.shL],
+    [B.shL, rest.shL, rest.elL],
+    [B.elL, rest.elL, rest.haL],
+    [B.chest, rest.chest, rest.shR],
+    [B.shR, rest.shR, rest.elR],
+    [B.elR, rest.elR, rest.haR],
+    [B.hips, rest.hips, rest.hiL],
+    [B.hiL, rest.hiL, rest.knL],
+    [B.knL, rest.knL, rest.anL],
+    [B.hips, rest.hips, rest.hiR],
+    [B.hiR, rest.hiR, rest.knR],
+    [B.knR, rest.knR, rest.anR],
+  ];
+  const skinIndex = [];
+  const skinWeight = [];
+  for (let v = 0; v < vertCount; v++) {
+    const px = pos[v * 3], py = pos[v * 3 + 1], pz = pos[v * 3 + 2];
+    const ws = [];
+    for (const [bone, a, b] of segs) {
+      const abx = b.x - a.x, aby = b.y - a.y, abz = b.z - a.z;
+      const apx = px - a.x, apy = py - a.y, apz = pz - a.z;
+      const den = abx * abx + aby * aby + abz * abz || 1e-9;
+      const t = clamp((apx * abx + apy * aby + apz * abz) / den, 0, 1);
+      const dx = px - (a.x + abx * t);
+      const dy = py - (a.y + aby * t);
+      const dz = pz - (a.z + abz * t);
+      const d = Math.hypot(dx, dy, dz);
+      ws.push([bone, 1 / Math.pow(d + 0.0025, 4)]);
+    }
+    ws.sort((a, b) => b[1] - a[1]);
+    const top = ws.slice(0, 3);
+    let sum = top.reduce((n, [, w]) => n + w, 0) || 1;
+    for (let q = 0; q < 4; q++) {
+      const e = top[q];
+      skinIndex.push(e ? e[0] : 0);
+      skinWeight.push(e ? e[1] / sum : 0);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+const ONESIE_GEO = buildOnesieGeometry();
+
+const JOINTS = [
   'lean', 'roll', 'yaw', 'headX', 'headZ',
   'axl', 'axr', 'azl', 'azr', 'elbL', 'elbR',
   'lxl', 'lxr', 'lzl', 'lzr', 'kneeL', 'kneeR',
@@ -126,69 +382,59 @@ function makeState() {
   return s;
 }
 
+function makeBones() {
+  const map = {};
+  const list = [];
+  for (const [name, local] of BONES) {
+    const b = new THREE.Bone();
+    b.name = name;
+    b.position.copy(local);
+    map[name] = b;
+    list.push(b);
+  }
+  list[B.hips].add(list[B.spine]);
+  list[B.spine].add(list[B.chest]);
+  list[B.chest].add(list[B.head]);
+  list[B.chest].add(list[B.shL], list[B.shR]);
+  list[B.shL].add(list[B.elL]);
+  list[B.elL].add(list[B.haL]);
+  list[B.shR].add(list[B.elR]);
+  list[B.elR].add(list[B.haR]);
+  list[B.hips].add(list[B.hiL], list[B.hiR]);
+  list[B.hiL].add(list[B.knL]);
+  list[B.knL].add(list[B.anL]);
+  list[B.hiR].add(list[B.knR]);
+  list[B.knR].add(list[B.anR]);
+  return { map, list };
+}
+
 export function createMinionRig(index) {
-  const mat = SHARED.bodyMats[index % SHARED.bodyMats.length];
+  const mat = bodyMatCache[index % bodyMatCache.length];
   const group = new THREE.Group();
   const bodyRig = new THREE.Group();
   group.add(bodyRig);
 
-  const torso = new THREE.Mesh(SHARED.torsoGeo, mat);
-  torso.position.y = 0.058;
-  bodyRig.add(torso);
+  const { map, list } = makeBones();
+  const mesh = new THREE.SkinnedMesh(ONESIE_GEO, mat);
+  mesh.frustumCulled = false;
+  bodyRig.add(mesh, list[B.hips]);
+  // 先更新骨骼世界矩阵，再计算 inverse bind（Skeleton 构造时读取 matrixWorld）
+  bodyRig.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(list);
+  mesh.bind(skeleton);
 
-  // 头部：小扁椭圆头，无眼；头有独立枢轴，做滞后/点头
-  const headPivot = new THREE.Group();
-  headPivot.position.y = 0.084;
-  bodyRig.add(headPivot);
-
-  const head = new THREE.Mesh(SHARED.headGeo, mat);
-  head.position.y = 0.004;
-  headPivot.add(head);
-
-  const arms = [];
-  for (const sx of [-1, 1]) {
-    const root = new THREE.Group();
-    root.position.set(sx * 0.016, 0.075, 0);
-    bodyRig.add(root);
-
-    const upper = new THREE.Mesh(SHARED.upperArmGeo, mat);
-    upper.position.y = -0.0065;
-    root.add(upper);
-
-    const elbow = new THREE.Group();
-    elbow.position.y = -0.018;
-    root.add(elbow);
-
-    const fore = new THREE.Mesh(SHARED.foreArmGeo, mat);
-    fore.position.y = -0.008;
-    elbow.add(fore);
-
-    arms.push({ root, elbow });
-  }
-
-  const legs = [];
-  for (const sx of [-1, 1]) {
-    const root = new THREE.Group();
-    root.position.set(sx * 0.009, 0.046, 0);
-    bodyRig.add(root);
-
-    const thigh = new THREE.Mesh(SHARED.thighGeo, mat);
-    thigh.position.y = -0.008;
-    root.add(thigh);
-
-    const knee = new THREE.Group();
-    knee.position.y = -0.019;
-    root.add(knee);
-
-    const shin = new THREE.Mesh(SHARED.shinGeo, mat);
-    shin.position.y = -0.008;
-    knee.add(shin);
-
-    legs.push({ root, knee });
-  }
-
-  const trail = new THREE.Mesh(SHARED.trailGeo, SHARED.trailMat);
-  trail.position.set(0, 0.05, -0.032);
+  const trail = new THREE.Mesh(
+    new THREE.ConeGeometry(0.008, 0.06, 6),
+    new THREE.MeshBasicMaterial({
+      color: '#9fd8ff',
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    }),
+  );
+  trail.position.set(0, 0.075, -0.038);
   trail.rotation.x = -Math.PI / 2;
   trail.visible = false;
   group.add(trail);
@@ -196,24 +442,28 @@ export function createMinionRig(index) {
   return {
     group,
     bodyRig,
-    headPivot,
-    arms,
-    legs,
+    mesh,
+    skeleton,
+    bones: map,
+    headPivot: map.head,
+    arms: [
+      { root: map.shL, elbow: map.elL, hand: map.haL },
+      { root: map.shR, elbow: map.elR, hand: map.haR },
+    ],
+    legs: [
+      { root: map.hiL, knee: map.knL, ankle: map.anL },
+      { root: map.hiR, knee: map.knR, ankle: map.anR },
+    ],
     trail,
     carry: null,
     state: makeState(),
   };
 }
 
-/**
- * 把姿态目标落到骨架上。
- * targets: 见 MinionPoses.poseFor()；所有关节走弹簧-阻尼积分。
- */
 export function applyPose(rig, targets, dt) {
   const s = rig.state;
   const k = Math.min(dt, 0.04);
 
-  // 身体/头/手臂：更软的弹簧，缓入缓出并带松弛过冲
   springTo(s, 'lean', targets.lean, 10, 4.5, k);
   springTo(s, 'roll', targets.roll, 10, 4.5, k);
   springTo(s, 'yaw', targets.yaw || 0, 9, 4.5, k);
@@ -227,7 +477,6 @@ export function applyPose(rig, targets, dt) {
   springTo(s, 'elbL', targets.elbL ?? -0.16, 22, 7, k);
   springTo(s, 'elbR', targets.elbR ?? -0.16, 22, 7, k);
 
-  // 腿在真正行走时用快速低通跟随步态（脚不滑行）；停下后回到软弹簧
   if (targets.walking) {
     const legK = 1 - Math.exp(-14 * k);
     fastTo(s, 'lxl', targets.lxl, legK);
@@ -244,7 +493,6 @@ export function applyPose(rig, targets, dt) {
     springTo(s, 'kneeL', targets.kneeL ?? 0.08, 26, 8, k);
     springTo(s, 'kneeR', targets.kneeR ?? 0.08, 26, 8, k);
   }
-
   springTo(s, 'squash', targets.squash, 50, 10, k);
 
   const sq = clamp(s.squash, 0.55, 1.35);
@@ -275,8 +523,11 @@ export function applyPose(rig, targets, dt) {
 
 export function attachCarry(rig) {
   if (rig.carry) return rig.carry;
-  const mesh = new THREE.Mesh(SHARED.carryGeo, SHARED.carryMat);
-  mesh.position.set(0, 0.058, 0.034);
+  const mesh = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(0.021, 0),
+    new THREE.MeshStandardMaterial({ color: '#8b6a4e', roughness: 0.82, flatShading: true }),
+  );
+  mesh.position.set(0, 0.074, 0.030);
   mesh.scale.set(1, 0.92, 0.92);
   rig.bodyRig.add(mesh);
   rig.carry = mesh;
@@ -286,6 +537,8 @@ export function attachCarry(rig) {
 export function detachCarry(rig) {
   if (!rig.carry) return;
   rig.bodyRig.remove(rig.carry);
+  rig.carry.geometry.dispose();
+  rig.carry.material.dispose();
   rig.carry = null;
 }
 
@@ -311,7 +564,6 @@ function fastTo(state, key, target, k) {
   state[key + 'V'] = 0;
 }
 
-/** 一维弹簧-阻尼节点（积分稳定，dt 上限 40ms） */
 function springTo(state, key, target, stiff, damp, dt) {
   const vKey = `${key}V`;
   state[vKey] += (target - state[key]) * stiff * dt;
