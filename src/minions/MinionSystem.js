@@ -62,8 +62,10 @@ export class MinionSystem {
     m.group.quaternion.setFromUnitVectors(UP, m.dir);
   }
 
-  update(dt, fragments, planet, craters, ledger, bus) {
-    const moving = this.minions.filter((m) => m.state === 'fetch' || m.state === 'carry').length;
+  update(dt, fragments, planet, craters, ledger, bus, ecology) {
+    const moving = this.minions.filter(
+      (m) => m.state === 'fetch' || m.state === 'carry' || m.state === 'build',
+    ).length;
 
     for (const m of this.minions) {
       m.phase += dt * 6;
@@ -92,6 +94,13 @@ export class MinionSystem {
               m.target = target;
               m.state = 'fetch';
               m.targetDir = target.dir.clone();
+            } else if (ecology) {
+              const task = ecology.takeTask(m.dir);
+              if (task) {
+                m.task = task;
+                m.state = 'build';
+                m.targetDir = task.dir.clone();
+              }
             }
           }
           break;
@@ -141,6 +150,22 @@ export class MinionSystem {
         case 'cheer': {
           m.timer -= dt;
           if (m.timer <= 0) m.state = 'idle';
+          break;
+        }
+
+        case 'build': {
+          if (!m.task) {
+            m.state = 'idle';
+            break;
+          }
+          m.targetDir.copy(m.task.dir);
+          if (m.dir.angleTo(m.targetDir) < 0.035) {
+            const task = m.task;
+            m.task = null;
+            if (ecology) ecology.complete(task);
+            m.state = 'cheer';
+            m.timer = 1.1;
+          }
           break;
         }
 
@@ -211,6 +236,7 @@ export class MinionSystem {
       this.detachCarry(m);
       m.state = 'idle';
       m.target = null;
+      m.task = null;
       m.dir.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
       m.targetDir.copy(m.dir);
       m.timer = 0;

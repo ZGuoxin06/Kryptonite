@@ -83,6 +83,11 @@ export class Game {
     this.sourceIndex = 0;
 
     this.bus.on('repair', () => this.hud.setHint('小人补上了一块'));
+    this.bus.on('build', ({ kind }) => {
+      if (kind === 'farm') this.hud.setHint('小人开垦了一块田');
+      else if (kind === 'house') this.hud.setHint('小人盖好一间小屋');
+      else if (kind === 'river') this.hud.setHint('生态值够了，星球上涌出一条河');
+    });
     this.bus.on('eco', ({ value }) => this.hud.setEco(value));
 
     window.addEventListener('resize', this.onResize);
@@ -218,7 +223,7 @@ export class Game {
 
     this.planet.update(dt);
     this.fragments.update(dt);
-    this.minions.update(dt, this.fragments, this.planet, this.craters, this.ledger, this.bus);
+    this.minions.update(dt, this.fragments, this.planet, this.craters, this.ledger, this.bus, this.ecology);
     this.ecology.update(dt);
     this.skills.update(dt);
     this.rig.update(dt);
