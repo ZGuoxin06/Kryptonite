@@ -132,6 +132,9 @@ export class Game {
     this._blendMats = null;
     this._burstCount = 0;
     this._lastBurstAt = 0;
+    /** 捏爆前的形状快照：重聚后恢复成捏爆前的样子 */
+    this._preShape = null;
+    this._preCraterCount = 0;
 
     this.bus.on('repair', () => this.hud.setHint('小人补上了一块'));
     this.bus.on('build', ({ kind }) => {
@@ -251,15 +254,22 @@ export class Game {
     const dir = local ? local.clone().applyQuaternion(this.world.quaternion) : worldDir;
     this._squeezeWarned = false;
     this._squeezeDir = null;
-    this.cast('boom', dir, 1, true);
-    this.planet.bounce(0.3);
 
     // 连续捏爆计数（10 秒内）：第 3 次整颗星球炸成碎片
     const now = performance.now();
     if (now - this._lastBurstAt > 10000) this._burstCount = 0;
     this._lastBurstAt = now;
     this._burstCount += 1;
-    if (this._burstCount >= 3) {
+    const third = this._burstCount >= 3;
+    // 记下这一爆之前的形状与陨坑，重聚时恢复成捏爆前的样子
+    if (third) {
+      this._preShape = this.planet.heights.slice();
+      this._preCraterCount = this.craters.length;
+    }
+
+    this.cast('boom', dir, 1, true);
+    this.planet.bounce(0.3);
+    if (third) {
       this.shatterAll();
       return;
     }
@@ -272,7 +282,7 @@ export class Game {
     this._shattered = true;
     this._gathering = false;
     this._blending = false;
-    this._gatherAt = performance.now() + 3000;
+    this._gatherAt = performance.now() + 2500;
     this.planet.group.visible = false;
     this.minions.group.visible = false;
 
@@ -284,17 +294,52 @@ export class Game {
       const d = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r).normalize();
       this.fragments.spawn(d, 6, { power: 1, spread: 0.9 });
     }
+
+    // 土块散到球外一圈并放大，等会儿再一块块飞回来
+    for (const f of this.fragments.items) {
+      if (f.dead) continue;
+      const d = new THREE.Vector3(
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+        Math.random() * 2 - 1,
+      ).normalize();
+      f.mesh.position.copy(d).multiplyScalar(PLANET_RADIUS * (1.3 + Math.random() * 0.4));
+      f.mesh.scale.multiplyScalar(2.2);
+      f.mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+    }
     this.rig.addShake(0.5);
-    this.hud.setHint('星球炸成碎片了，土块会落回地表');
+    this.hud.setHint('星球炸成碎片了');
   }
 
-  /** 碎片重聚：恢复星球与小人，并回到干净状态 */
+  /** 碎片重聚：恢复捏爆前的形状，再亮出星球与小人 */
   restoreAll() {
     this._shattered = false;
     this._gathering = false;
-    this.planet.group.visible = true;
-    this.minions.group.visible = true;
-    this.reset();
+    if (this._preShape) {
+      // 恢复成捏爆之前的形状，而不是重置成全新的球
+      this.planet.heights.set(this._preShape);
+      this.planet.dirty.clear();
+      this.planet._latency = null;
+      if (this.planet._worker) {
+        const copy = this.planet.heights.slice();
+        this.planet._worker.postMessage({ type: 'heights-full', heights: copy }, [copy.buffer]);
+        this.planet._inflight.clear();
+        this.planet._ready.length = 0;
+      }
+      this.planet.rebuildAll();
+      this.planet.squash = 0;
+      this.planet.squashVel = 0;
+      this.craters.length = this._preCraterCount;
+      this._preShape = null;
+      this.fragments.clear();
+      this.planet.group.visible = true;
+      this.minions.group.visible = true;
+      this.planet.bounce(0.3);
+    } else {
+      this.planet.group.visible = true;
+      this.minions.group.visible = true;
+      this.reset();
+    }
     this.hud.setHint('星球又聚回来了');
   }
 
@@ -314,8 +359,8 @@ export class Game {
         .multiplyScalar(PLANET_RADIUS * 0.94);
       f.pgScale = f.mesh.scale.clone();
       f.pgDur = Math.max(
-        0.8,
-        Math.min(2.1, 0.8 + (f.pgFrom.length() - PLANET_RADIUS) * 0.9 + Math.random() * 0.2),
+        2.4,
+        Math.min(3.6, 2.4 + (f.pgFrom.length() - PLANET_RADIUS) * 0.4 + Math.random() * 0.4),
       );
     });
   }
@@ -327,7 +372,7 @@ export class Game {
       const k = Math.min(1, f.pgT / f.pgDur);
       const e = 1 - Math.pow(1 - k, 3);
       f.mesh.position.lerpVectors(f.pgFrom, f.pgTo, e);
-      f.mesh.scale.copy(f.pgScale).multiplyScalar(1 + 2.4 * e);
+      f.mesh.scale.copy(f.pgScale).multiplyScalar(1 + 0.55 * e);
       f.mesh.rotation.x += dt * f.spinX * (1 - e);
       f.mesh.rotation.y += dt * f.spinY * (1 - e);
       if (k >= 1) {
@@ -486,6 +531,10 @@ export class Game {
   onSurfaceImpact({ dir, power = 0.5, kind = 'minion' } = {}) {
     if (!dir) return;
     const meteor = kind === 'fragment';
+    const p = Math.max(0.15, Math.min(1, power));
+    // 碎石落地溅射：每次落地都炸开一圈贴地石屑，不受下方震屏/Q弹节流影响
+    if (meteor && this.fx?.splash) this.fx.splash(dir, p);
+
     const now = performance.now() / 1000;
     this._surfaceImpactAt = this._surfaceImpactAt || {};
     const key = meteor ? 'fragment' : 'minion';
@@ -495,7 +544,6 @@ export class Game {
     if (now - (this._surfaceImpactAt[key] ?? -1) < cooldown) return;
     this._surfaceImpactAt[key] = now;
 
-    const p = Math.max(0.15, Math.min(1, power));
     this.planet.bounce((meteor ? 0.018 : 0.005) * p);
     this.rig.addShake((meteor ? 0.07 : 0.025) * p);
     this.fx.impact({ skill: 'land', dir, power: p, kind });
@@ -577,19 +625,20 @@ export class Game {
     this.planet.viewDir.copy(this.camera.position).applyQuaternion(this._invWorldQ).normalize();
 
     this.planet.update(dt);
-    // 重聚阶段由 Game 自己的逻辑接管土块，跳过碎片物理
-    this.fragments.update(dt, this.planet);
+    // 炸开与重聚期间由 Game 自己接管土块，不走碎片物理
+    if (!this._shattered) this.fragments.update(dt, this.planet);
     if (this._shattered) {
       const now = performance.now();
-      // 炸散后只让星球重新出现，不再把土块自动吸回星球。
-      // 每一块都作为实体留在地表，等小人一块块搬去补坑。
+      // 先散开，再把土块一块块聚拢到球面，全部就位后恢复
       if (!this._gathering && now >= this._gatherAt) {
         this._gathering = true;
-        this._shattered = false;
-        this.planet.group.visible = true;
-        this.minions.group.visible = true;
-        this.fragments.reseat(this.planet);
-        this.hud.setHint('土块都落在地表了，等小人慢慢搬回去');
+        this.startGather();
+        this.hud.setHint('土块正在从四周聚拢成球…');
+      }
+      if (this._gathering) {
+        this.updateGather(dt);
+        const items = this.fragments.items;
+        if (items.length === 0 || items.every((f) => f.pgSeated)) this.restoreAll();
       }
     } else {
       this.minions.update(dt, this.fragments, this.planet, this.craters, this.ledger, this.bus, this.ecology);

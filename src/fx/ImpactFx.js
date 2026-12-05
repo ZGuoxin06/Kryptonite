@@ -281,6 +281,9 @@ function randomDirAround(center, maxAngle, rnd, out, t1, t2) {
 /* ------------------------------------------------------------------ */
 
 const DEBRIS_POOL = 96;
+// 碎石落地溅射：独立池，不和技能碎屑/实体碎石抢槽位。
+// 贴着地表切向飞散的一圈小石屑，寿命短、数量多，专门强化"落地砸出一蓬碎石"的观感。
+const SPLASH_POOL = 220;
 const DUST_POOL = 14;
 const FLASH_POOL = 2;
 const HOT_WAVE_POOL = 6;
@@ -345,6 +348,7 @@ export class ImpactFx {
     ]);
 
     this._buildDebris(tex);
+    this._buildSplash();
     this._buildDust(tex);
     this._buildFlash();
     this._buildWaves();
@@ -637,6 +641,125 @@ export class ImpactFx {
 
       const k = p.age / p.life;
       const shrink = k > 0.72 ? 1 - ((k - 0.72) / 0.28) ** 1.2 : 1;
+      const s = p.size * shrink;
+      this._q.setFromEuler(p.rot);
+      this._s.set(s, s, s);
+      this._m.compose(p.pos, this._q, this._s);
+      mesh.setMatrixAt(i, this._m);
+      dirty = true;
+    }
+    if (dirty) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /* ---------------- 落地溅射石屑 ---------------- */
+
+  _buildSplash() {
+    // 小四面体：棱角比碎屑更硬，贴地高速飞散时读得出"碎石屑"
+    const geo = new THREE.TetrahedronGeometry(1, 0);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.94,
+      metalness: 0.02,
+      flatShading: true,
+    });
+    const mesh = new THREE.InstancedMesh(geo, mat, SPLASH_POOL);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = SPLASH_POOL;
+    mesh.renderOrder = 3;
+    this.root.add(mesh);
+    this.splashMesh = mesh;
+
+    for (let i = 0; i < SPLASH_POOL; i += 1) mesh.setMatrixAt(i, this._zero);
+    mesh.instanceMatrix.needsUpdate = true;
+    const color = new THREE.Color();
+    for (let i = 0; i < SPLASH_POOL; i += 1) {
+      color.setHSL(0.07, 0.3, 0.3);
+      mesh.setColorAt(i, color);
+    }
+    mesh.instanceColor.needsUpdate = true;
+
+    this.splash = [];
+    for (let i = 0; i < SPLASH_POOL; i += 1) {
+      this.splash.push({
+        active: false,
+        pos: new THREE.Vector3(),
+        vel: new THREE.Vector3(),
+        rot: new THREE.Euler(),
+        rate: new THREE.Vector3(),
+        age: 0,
+        life: 1,
+        size: 0.02,
+        ground: 0,
+      });
+    }
+  }
+
+  /** 落地瞬间从撞击点沿地表切向炸开一圈小石屑 */
+  _spawnSplash(center, count, power = 1) {
+    const g = this._grid;
+    const rnd = this.rng;
+    for (let n = 0; n < count; n += 1) {
+      let slot = this.splash.findIndex((p) => !p.active);
+      if (slot < 0) {
+        let oldest = 0;
+        for (let i = 1; i < this.splash.length; i += 1) {
+          if (this.splash[i].age / this.splash[i].life > this.splash[oldest].age / this.splash[oldest].life) oldest = i;
+        }
+        slot = oldest;
+      }
+      const p = this.splash[slot];
+      const dir = randomDirAround(center, 0.055 + rnd() * 0.075, rnd, this._v, this._t1, this._t2);
+      const h = g ? this._sampleH(g, dir) : this._surfaceAt ? this._surfaceAt(dir) : 0;
+      p.ground = PLANET_RADIUS + h + 0.012 * WORLD_SCALE;
+      p.pos.copy(dir).multiplyScalar(p.ground + 0.02 * WORLD_SCALE);
+
+      // 切向为主 + 一点径向外抛：贴着地表散开，不是垂直冲天
+      const tang = (0.45 + rnd() * 0.85) * (0.7 + 0.3 * power) * WORLD_SCALE;
+      const out = (0.08 + rnd() * 0.27) * (0.7 + 0.3 * power) * WORLD_SCALE;
+      const phi = rnd() * TAU;
+      p.vel.copy(this._t1).multiplyScalar(Math.cos(phi) * tang);
+      p.vel.addScaledVector(this._t2, Math.sin(phi) * tang);
+      p.vel.addScaledVector(dir, out);
+      p.rot.set(rnd() * TAU, rnd() * TAU, rnd() * TAU);
+      p.rate.set((rnd() - 0.5) * 22, (rnd() - 0.5) * 22, (rnd() - 0.5) * 22);
+      p.age = 0;
+      p.life = 0.32 + rnd() * 0.42;
+      p.size = (0.009 + rnd() * 0.02) * WORLD_SCALE;
+      p.active = true;
+
+      const color = new THREE.Color();
+      color.setHSL(0.055 + rnd() * 0.035, 0.26 + rnd() * 0.24, 0.2 + rnd() * 0.32);
+      this.splashMesh.setColorAt(slot, color);
+    }
+    if (this.splashMesh.instanceColor) this.splashMesh.instanceColor.needsUpdate = true;
+  }
+
+  _updateSplash(dt) {
+    const mesh = this.splashMesh;
+    let dirty = false;
+    for (let i = 0; i < this.splash.length; i += 1) {
+      const p = this.splash[i];
+      if (!p.active) continue;
+      p.age += dt;
+      const r = p.pos.length();
+      if (p.age >= p.life || r < p.ground - 0.02 * WORLD_SCALE) {
+        p.active = false;
+        mesh.setMatrixAt(i, this._zero);
+        dirty = true;
+        continue;
+      }
+      // 朝球心的重力 + 阻尼：石屑沿地表划一段就落地
+      this._v.copy(p.pos).multiplyScalar((-8 * WORLD_SCALE) / Math.max(r, 0.2));
+      p.vel.addScaledVector(this._v, dt);
+      p.vel.multiplyScalar(Math.exp(-0.7 * dt));
+      p.pos.addScaledVector(p.vel, dt);
+      p.rot.x += p.rate.x * dt;
+      p.rot.y += p.rate.y * dt;
+      p.rot.z += p.rate.z * dt;
+
+      const k = p.age / p.life;
+      const shrink = k > 0.7 ? 1 - ((k - 0.7) / 0.3) ** 1.4 : 1;
       const s = p.size * shrink;
       this._q.setFromEuler(p.rot);
       this._s.set(s, s, s);
@@ -1135,6 +1258,17 @@ export class ImpactFx {
   /* ---------------- 对外 ---------------- */
 
   /**
+   * 碎石落地溅射：每次落地都调用，不受 onSurfaceImpact 的震屏节流影响。
+   * dir 为星球本地方向；独立粒子池，和技能碎屑互不抢槽。
+   */
+  splash(dir, power = 0.6) {
+    if (!dir) return;
+    const d = dir.clone().normalize();
+    this._grid = null; // 用 _surfaceAt 单点采样，不依赖 impact 的临时高度网格
+    this._spawnSplash(d, 8 + Math.round(10 * Math.min(1, Math.max(0.15, power))), power);
+  }
+
+  /**
    * 一次命中。dir 为星球本地方向（Game.toLocal 之后），power 0.3–1。
    * 调用时机：SkillSystem 已改完高度场之后，贴片才能贴住新坑。
    *
@@ -1174,6 +1308,8 @@ export class ImpactFx {
         0xc9a279,
       );
       if (meteor) {
+        // 溅射石屑由 splash() 每次落地直接触发（见 Game.onSurfaceImpact，不受节流）；
+        // 这里只补少量抛起的碎块 + 冲击波/尘雾，作为节流后的重反馈。
         this._spawnDebris(d, 0.07, 3 + Math.round(4 * p), 0.45);
         // 只有砸得够重才留一个很浅的坑心，避免每次碎片弹跳都在星球上堆黑点
         if (p > 0.55) {
@@ -1318,6 +1454,7 @@ export class ImpactFx {
       }
     }
     this._updateDebris(dt);
+    this._updateSplash(dt);
     this._updateDust(dt);
     this._updateFlash(dt);
     this._updateWaves(dt);
@@ -1343,6 +1480,11 @@ export class ImpactFx {
       this.debrisMesh.setMatrixAt(i, this._zero);
     }
     this.debrisMesh.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < this.splash.length; i += 1) {
+      this.splash[i].active = false;
+      this.splashMesh.setMatrixAt(i, this._zero);
+    }
+    this.splashMesh.instanceMatrix.needsUpdate = true;
     for (const p of this.dust) {
       p.active = false;
       p.sprite.visible = false;
