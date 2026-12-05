@@ -1,0 +1,888 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>捏捏星球 · 开发规格</title>
+<style>
+:root{
+  --paper:#F7F4EE; --paper2:#FCFAF6; --ink:#191713; --ink2:#4B463D;
+  --muted:#8A8377; --line:#DED7C9; --line2:#ECE7DC;
+  --accent:#B04E2C; --tint:#F2E4DA; --deep:#203E38; --stage:#0A0D13;
+  --serif:"Songti SC","Source Han Serif SC","Noto Serif CJK SC","STSong","SimSun",serif;
+  --sans:"PingFang SC","Microsoft YaHei",-apple-system,sans-serif;
+  --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--paper);color:var(--ink);font-family:var(--sans);font-size:15.5px;line-height:1.75;-webkit-font-smoothing:antialiased}
+.wrap{max-width:960px;margin:0 auto;padding:0 32px}
+::selection{background:var(--tint)}
+
+/* cover */
+.cover{background:var(--ink);color:#F3EEE4;padding:74px 0 46px;position:relative;overflow:hidden}
+.cover .wrap{display:grid;grid-template-columns:1fr 260px;gap:32px;align-items:center}
+.cover .eyebrow{font-family:var(--mono);font-size:10.5px;letter-spacing:.26em;color:#9C8F7C;margin-bottom:26px}
+.cover h1{font-family:var(--serif);font-size:60px;line-height:1.1;letter-spacing:.02em;font-weight:600}
+.cover .sub{font-family:var(--serif);font-size:16px;color:#BDAA93;margin-top:14px;letter-spacing:.1em}
+.cover .meta{display:flex;flex-wrap:wrap;gap:8px 30px;margin-top:40px;padding-top:18px;border-top:1px solid rgba(255,255,255,.12);font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:#8E8375}
+.cover .meta b{color:#D8CBB8;font-weight:500}
+
+.orb{width:240px;height:240px;border-radius:50%;position:relative;justify-self:end;
+  background:radial-gradient(circle at 31% 24%,#8FD3EF 0%,#57A6D4 20%,#3272A4 46%,#1D4E76 72%,#0E2E49 90%,#071B2C 100%);
+  box-shadow:inset -24px -28px 52px rgba(0,10,25,.55),inset 10px 8px 30px rgba(190,240,255,.22),0 0 90px rgba(90,180,220,.22)}
+.orb .cont{position:absolute;background:linear-gradient(160deg,#9BD894,#5FA866 72%);border-radius:52% 48% 42% 58%/48% 56% 44% 52%;box-shadow:inset -3px -4px 8px rgba(0,40,20,.28);filter:blur(.4px)}
+.orb .ca{width:38%;height:30%;left:14%;top:32%}
+.orb .cb{width:34%;height:24%;left:52%;top:52%;border-radius:60% 40% 52% 48%/42% 58% 42% 58%}
+.orb .cc{width:20%;height:12%;left:46%;top:19%}
+.orb .cap{position:absolute;background:rgba(255,255,255,.92);filter:blur(3px);border-radius:50%}
+.orb .capn{width:52%;height:16%;left:24%;top:-2%}
+.orb .caps{width:44%;height:13%;left:28%;bottom:-3%}
+.orb .gloss{position:absolute;width:40%;height:26%;left:19%;top:13%;border-radius:50%;transform:rotate(-20deg);
+  background:radial-gradient(ellipse at center,rgba(255,255,255,.85),rgba(255,255,255,0) 70%);filter:blur(2px)}
+.orb .rim{position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 22px rgba(150,225,255,.5)}
+.orb .drip{position:absolute;background:linear-gradient(rgba(87,166,212,.9),rgba(29,78,118,.95));border-radius:0 0 50% 50%/0 0 100% 100%}
+.orb .d1{width:26px;height:46px;left:38%;top:88%}
+.orb .d2{width:16px;height:28px;left:56%;top:92%}
+.orb .hard{position:absolute;width:54px;height:36px;left:52%;top:34%;background:rgba(255,255,255,.78);border-radius:58% 42% 52% 48%/48% 56% 44% 52%;filter:blur(1px);box-shadow:0 0 14px rgba(255,255,255,.55)}
+.orb .bit{position:absolute;width:8px;height:8px;background:#7FC3E0;border-radius:1.5px;transform:rotate(24deg)}
+.orb .b1{top:-30px;left:52%} .orb .b2{top:44%;right:-34px} .orb .b3{bottom:-22px;left:20%}
+
+/* nav */
+.nav{position:sticky;top:0;z-index:30;background:rgba(247,244,238,.94);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+.nav .wrap{display:flex;gap:26px;overflow-x:auto;height:46px;align-items:center}
+.nav a{font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);text-decoration:none;white-space:nowrap;padding:4px 0;border-bottom:1px solid transparent}
+.nav a:hover{color:var(--ink);border-color:var(--accent)}
+.nav a b{color:var(--accent);font-weight:400;margin-right:6px}
+
+/* section */
+section{padding:0 0 4px}
+.sec{display:flex;align-items:flex-start;gap:22px;border-top:1.5px solid var(--ink);padding-top:14px;margin:64px 0 22px}
+.sec .no{font-family:var(--serif);font-size:14px;color:var(--accent);letter-spacing:.1em;padding-top:8px;min-width:26px}
+.sec h2{font-family:var(--serif);font-size:32px;font-weight:600;letter-spacing:.02em;line-height:1.3}
+.sec .k{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.2em;color:var(--muted);font-weight:400;margin-top:7px}
+
+h3{font-size:15.5px;font-weight:700;letter-spacing:.02em;margin:34px 0 10px;display:flex;align-items:baseline;gap:10px}
+h3 .n{font-family:var(--mono);font-size:10.5px;color:var(--accent);letter-spacing:.06em;font-weight:400}
+strong{color:var(--ink);font-weight:700}
+code{font-family:var(--mono);font-size:.88em;background:#EFE9DD;padding:1px 5px;border-radius:2px;color:#5C3A28}
+
+/* table */
+table{width:100%;border-collapse:collapse;margin:12px 0 16px;font-size:14px;border-top:1.5px solid var(--ink)}
+th{text-align:left;padding:9px 12px 9px 0;font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--muted);font-weight:400;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line2);color:var(--ink2);vertical-align:top}
+tr:last-child td{border-bottom:none}
+td b{color:var(--ink);font-weight:600}
+td.i{font-family:var(--mono);font-size:11px;color:var(--muted);white-space:nowrap}
+td.num{font-family:var(--mono);font-size:12px;color:var(--ink);white-space:nowrap}
+.p0,.p1,.p2{font-family:var(--mono);font-size:10px}
+.p0{color:var(--accent);font-weight:700}
+.p1{color:#8B6A22}
+.p2{color:var(--muted)}
+
+/* spec */
+.spec{background:#1B1915;color:#C9C0B2;font-family:var(--mono);font-size:12.8px;line-height:2;padding:15px 18px;margin:12px 0 16px;overflow-x:auto;border-left:2px solid var(--accent)}
+.spec .c{color:#6F6656} .spec .k{color:#D8B79A} .spec .v{color:#E8946E}
+.spec .cap{display:block;color:#6F6656;font-size:10px;letter-spacing:.14em;margin-bottom:8px}
+
+/* acceptance */
+.dod{border:1px solid var(--line);background:var(--paper2);padding:13px 18px;margin:14px 0}
+.dod .t{font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;color:var(--deep);margin-bottom:9px}
+.dod ul{list-style:none;margin:0}
+.dod li{position:relative;padding-left:20px;font-size:13.8px;margin-bottom:5px;color:var(--ink2)}
+.dod li::before{content:"";position:absolute;left:0;top:7px;width:7px;height:7px;border:1px solid var(--deep)}
+
+/* loop */
+.loop{display:grid;grid-template-columns:repeat(4,1fr);margin:18px 0 6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.loop div{padding:16px 18px 14px;border-left:1px solid var(--line2)}
+.loop div:first-child{border-left:none;padding-left:0}
+.loop .n{font-family:var(--mono);font-size:9.5px;letter-spacing:.16em;color:var(--accent);margin-bottom:5px}
+.loop h4{font-family:var(--serif);font-size:20px;font-weight:600;margin:0}
+
+/* game screen */
+.stage{margin:16px 0 6px}
+.screen{position:relative;width:100%;aspect-ratio:16/10;background:
+  radial-gradient(circle at 50% 58%,rgba(201,139,107,.11) 0%,rgba(10,13,19,0) 58%),var(--stage);
+  border:1px solid #23262E;border-radius:5px;overflow:hidden;font-family:var(--mono);font-size:10px;color:#8C93A3}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(circle at 50% 50%,transparent 58%,rgba(0,0,0,.45) 100%)}
+.s-top{position:absolute;top:0;left:0;right:0;height:40px;display:flex;align-items:center;justify-content:space-between;padding:0 15px;border-bottom:1px solid rgba(255,255,255,.06);font-size:9px;letter-spacing:.1em;z-index:4}
+.s-top .eco{display:flex;align-items:center;gap:9px}
+.s-top .eco i{width:56px;height:3px;background:rgba(255,255,255,.13);display:block;position:relative}
+.s-top .eco i::after{content:"";position:absolute;left:0;top:0;bottom:0;width:46%;background:#4E8F7C}
+.s-top .dot{width:5px;height:5px;border-radius:50%;background:#4E8F7C;box-shadow:0 0 6px #4E8F7C;display:inline-block;margin-right:7px}
+
+.planet{position:absolute;left:50%;top:51%;width:33%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;z-index:2;
+  background:radial-gradient(circle at 32% 25%,#8FD3EF 0%,#57A6D4 20%,#3272A4 46%,#1D4E76 72%,#0E2E49 90%,#071B2C 100%);
+  box-shadow:inset -12px -14px 32px rgba(0,10,25,.5),inset 6px 4px 20px rgba(190,240,255,.2),0 0 46px rgba(90,180,220,.26)}
+.planet .cont{position:absolute;background:linear-gradient(160deg,#9BD894,#5FA866 72%);border-radius:52% 48% 42% 58%/48% 56% 44% 52%;box-shadow:inset -2px -3px 6px rgba(0,40,20,.25);filter:blur(.3px)}
+.planet .ca{width:34%;height:27%;left:16%;top:31%}
+.planet .cb{width:30%;height:22%;left:52%;top:53%;border-radius:60% 40% 52% 48%/42% 58% 42% 58%}
+.planet .cc{width:18%;height:11%;left:45%;top:20%}
+.planet .cap{position:absolute;background:rgba(255,255,255,.9);filter:blur(2px);border-radius:50%}
+.planet .capn{width:50%;height:14%;left:25%;top:-1%}
+.planet .caps{width:42%;height:11%;left:29%;bottom:-2%}
+.planet .gloss{position:absolute;width:36%;height:23%;left:21%;top:14%;border-radius:50%;transform:rotate(-18deg);
+  background:radial-gradient(ellipse at center,rgba(255,255,255,.85),rgba(255,255,255,0) 72%);filter:blur(2px)}
+.planet .hard{position:absolute;width:17%;height:12%;left:45%;top:28%;background:rgba(255,255,255,.72);
+  border-radius:58% 42% 52% 48%/48% 56% 44% 52%;filter:blur(.8px);box-shadow:0 0 14px rgba(255,255,255,.5)}
+.planet .blob{position:absolute;width:13%;height:9%;background:#8FCF8C;border-radius:50% 50% 44% 56%;left:34%;top:16%;box-shadow:inset -2px -2px 5px rgba(0,40,20,.3)}
+.planet .drip{position:absolute;background:linear-gradient(rgba(87,166,212,.88),rgba(29,78,118,.95));border-radius:0 0 50% 50%/0 0 100% 100%}
+.planet .dp1{width:7%;height:19%;left:37%;top:89%}
+.planet .dp2{width:4.5%;height:13%;left:56%;top:93%}
+.orbit{position:absolute;left:50%;top:51%;width:58%;aspect-ratio:1;transform:translate(-50%,-50%) rotate(-14deg) scaleY(.34);border:1px dashed rgba(216,156,116,.22);border-radius:50%;z-index:1}
+.frag{position:absolute;background:#C08056;border-radius:2px;z-index:2;transform:rotate(22deg);box-shadow:0 0 10px rgba(216,156,116,.3)}
+.f1{width:9px;height:9px;left:25%;top:37%} .f2{width:6px;height:6px;left:73%;top:43%} .f3{width:7px;height:7px;left:62%;top:72%}
+.minion{position:absolute;z-index:3;width:10px;height:14px;border-radius:50% 50% 30% 30%;background:#F5D2AE;box-shadow:0 1px 3px rgba(0,0,0,.45)}
+.m1{left:42%;top:38%} .m2{left:53%;top:69%} .m3{left:47%;top:63%}
+.minion::after{content:"";position:absolute;left:2px;top:4px;width:1.6px;height:1.6px;border-radius:50%;background:#3A2A20;box-shadow:3px 0 0 #3A2A20}
+
+.rail{position:absolute;z-index:5;display:flex;flex-direction:column;gap:12px}
+.rail.l{left:15px;top:50%;transform:translateY(-50%)}
+.rail.r{right:15px;top:50%;transform:translateY(-50%)}
+.rbtn{width:38px;height:38px;border:1px solid rgba(255,255,255,.14);border-radius:50%;display:flex;align-items:center;justify-content:center;color:#9AA1B0}
+.rbtn.on{border-color:#D08A5E;color:#F0BE97;box-shadow:0 0 0 3px rgba(208,138,94,.16)}
+.rbtn svg{width:16px;height:16px}
+.mbtn{width:30px;height:30px;border:1px solid rgba(255,255,255,.12);border-radius:4px;display:flex;align-items:center;justify-content:center;color:#8C93A3;font-family:var(--serif);font-size:11.5px}
+.mbtn.on{border-color:#4E8F7C;color:#8FCBB8}
+.s-bot{position:absolute;left:0;right:0;bottom:0;height:42px;border-top:1px solid rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;gap:34px;font-size:9px;letter-spacing:.1em;color:#8C93A3;z-index:5}
+.s-bot span{display:flex;align-items:center;gap:6px}
+.s-bot span::before{content:"";width:12px;height:1px;background:#4A4F5C}
+.s-bot .hi{color:#E0A97F}
+
+.caption{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;color:var(--muted);margin-top:8px;display:flex;gap:10px}
+.caption b{color:var(--accent);font-weight:400}
+
+.screen.space{background:radial-gradient(circle at 50% 55%,rgba(76,110,140,.13),rgba(8,10,16,0) 62%),#070A10}
+.screen.space .planet{width:24%;opacity:.9}
+.screen.space .orbit{width:42%}
+.moon{position:absolute;z-index:3;width:70px;height:70px;left:66%;top:22%;border-radius:50%;
+  background:radial-gradient(circle at 34% 30%,#EFE8D8,#CDBFA6 62%,#9C8F78 100%);box-shadow:0 0 34px rgba(233,226,210,.2)}
+.moon::after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;left:24%;top:50%;background:rgba(120,108,88,.45)}
+.moon::before{content:"";position:absolute;inset:-9px;border:2px dashed rgba(233,220,198,.55);border-radius:48% 52% 45% 55%;transform:rotate(-6deg)}
+
+.phone{width:150px;height:296px;border:1px solid #2C303A;border-radius:20px;background:linear-gradient(180deg,#141821,#0C0F15);padding:10px;display:flex;flex-direction:column;gap:8px}
+.phone .ph-top{height:16px;display:flex;align-items:center;justify-content:center;gap:5px;font-family:var(--mono);font-size:8px;letter-spacing:.1em;color:#5F6674}
+.phone .ph-top i{width:4px;height:4px;border-radius:50%;background:#4E8F7C;display:block}
+.phone .ph-btn{flex:1;border:1px solid rgba(255,255,255,.09);border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#8C93A3;font-family:var(--mono);font-size:8.5px}
+.phone .ph-btn b{font-family:var(--serif);font-size:15px;color:#D9CDBA;font-weight:600}
+.phone .ph-btn.on{border-color:#D08A5E;background:rgba(208,138,94,.10);color:#D8A47B}
+.phone .ph-foot{font-family:var(--mono);font-size:8px;letter-spacing:.08em;color:#5F6674;text-align:center}
+
+.two{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+.mocks{display:grid;grid-template-columns:1fr 250px;gap:30px;align-items:start}
+
+.foot{border-top:1px solid var(--line);margin-top:64px;padding:24px 0 56px;display:flex;justify-content:space-between;gap:20px;font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted)}
+
+@media(max-width:820px){
+  .cover .wrap{grid-template-columns:1fr}
+  .orb{display:none}
+  .cover h1{font-size:40px}
+  .two,.mocks,.loop{grid-template-columns:1fr}
+  .loop div{border-left:none;border-top:1px solid var(--line2);padding-left:0}
+  .loop div:first-child{border-top:none}
+  .wrap{padding:0 20px}
+  .rail.r{right:8px;gap:8px} .rbtn{width:32px;height:32px}
+}
+@media print{
+  .nav{display:none} body{font-size:11px}
+  .sec{page-break-after:avoid} .screen{break-inside:avoid}
+  .cover{padding:40px 0}
+}
+</style>
+</head>
+<body>
+
+<header class="cover">
+  <div class="wrap">
+    <div>
+      <div class="eyebrow">GAME SPECIFICATION / 2026.12</div>
+      <h1>捏捏星球</h1>
+      <div class="sub">捏捏乐地球 · 破坏 · 重建</div>
+      <div class="meta">
+        <span>平台 <b>Web / 手机作体感外设</b></span>
+        <span>视角 <b>球面第三人称</b></span>
+        <span>单局 <b>10–30 分钟</b></span>
+        <span>状态 <b>待开发</b></span>
+      </div>
+    </div>
+    <div class="orb">
+      <div class="cont ca"></div><div class="cont cb"></div><div class="cont cc"></div>
+      <div class="cap capn"></div><div class="cap caps"></div>
+      <div class="gloss"></div><div class="rim"></div>
+      <div class="hard"></div>
+      <div class="drip d1"></div><div class="drip d2"></div>
+      <div class="bit b1"></div><div class="bit b2"></div><div class="bit b3"></div>
+    </div>
+  </div>
+</header>
+
+<nav class="nav"><div class="wrap">
+  <a href="#s0"><b>00</b>规则</a>
+  <a href="#s1"><b>01</b>世界</a>
+  <a href="#s2"><b>02</b>星球</a>
+  <a href="#s3"><b>03</b>破坏</a>
+  <a href="#s4"><b>04</b>小人</a>
+  <a href="#s5"><b>05</b>界面</a>
+  <a href="#s6"><b>06</b>技术</a>
+  <a href="#s7"><b>07</b>埋点与排期</a>
+</div></nav>
+
+<main class="wrap">
+
+<section id="s0">
+  <div class="sec"><span class="no">00</span>
+    <h2>规则<span class="k">CONSTANTS</span></h2>
+  </div>
+
+  <table>
+    <thead><tr><th style="width:150px">规则</th><th style="width:320px">定义</th><th>实现</th></tr></thead>
+    <tbody>
+      <tr><td><b>粘土守恒</b></td><td>星球粘土总量恒为 1000 单位，只在五池间流动</td><td>操作成对记账，每 30 帧校验总和</td></tr>
+      <tr><td><b>剪切响应</b></td><td>星球为非牛顿流体：作用越快越硬，越慢越软</td><td>按作用速度插值刚度与粘度，见 02.2</td></tr>
+      <tr><td><b>小人不可摧毁</b></td><td>可被击飞、压扁、掩埋，永不死亡、无血量</td><td>受击切换布偶状态，落地自动恢复</td></tr>
+      <tr><td><b>没有失败</b></td><td>无 Game Over、无资源耗尽、无任务失败</td><td>粘土见底时小人加速回收</td></tr>
+    </tbody>
+  </table>
+
+  <div class="loop">
+    <div><div class="n">STEP 01</div><h4>捏</h4></div>
+    <div><div class="n">STEP 02</div><h4>砸</h4></div>
+    <div><div class="n">STEP 03</div><h4>搬</h4></div>
+    <div><div class="n">STEP 04</div><h4>长</h4></div>
+  </div>
+</section>
+
+<section id="s1">
+  <div class="sec"><span class="no">01</span>
+    <h2>世界<span class="k">WORLD</span></h2>
+  </div>
+
+  <h3><span class="n">1.1</span>坐标系</h3>
+  <table>
+    <thead><tr><th style="width:130px">参数</th><th style="width:150px">值</th><th>规则</th></tr></thead>
+    <tbody>
+      <tr><td>原点</td><td class="num">星球球心</td><td>所有坐标以 R 为单位</td></tr>
+      <tr><td>星球半径</td><td class="num">R = 1.0</td><td>所有尺寸的基准</td></tr>
+      <tr><td>公转</td><td class="num">24 s / 圈</td><td>碎片、天体、小人统一挂 <code>OrbitRoot</code></td></tr>
+      <tr><td>星球自转</td><td class="num">-24 s / 圈</td><td>反向，抵消视觉漂移</td></tr>
+      <tr><td>引力</td><td class="num">指向球心</td><td>不做多体引力</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">1.2</span>镜头</h3>
+  <table>
+    <thead><tr><th style="width:90px">编号</th><th style="width:150px">参数</th><th>规格</th></tr></thead>
+    <tbody>
+      <tr><td class="i">REQ-131</td><td>距离</td><td>0.6R – 4.0R，滚轮 / 双指，阻尼 0.2s</td></tr>
+      <tr><td class="i">REQ-132</td><td>防穿模</td><td>近于 0.6R 时抬升到地表上方 0.1R</td></tr>
+      <tr><td class="i">REQ-133</td><td>环绕</td><td>拖拽空白处，俯仰 -80° 至 80°</td></tr>
+      <tr><td class="i">REQ-134</td><td>复位</td><td>双击空白或按 R，1s 缓动</td></tr>
+      <tr><td class="i">REQ-135</td><td>远景</td><td>只降更新频率，不重建网格</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">1.3</span>粘土账本</h3>
+  <table>
+    <thead><tr><th style="width:110px">池</th><th style="width:180px">含义</th><th style="width:140px">流入</th><th>流出</th></tr></thead>
+    <tbody>
+      <tr><td><b>core</b></td><td>星球内部储备</td><td>—</td><td>堆叠、建造</td></tr>
+      <tr><td><b>surface</b></td><td>可点击、可破坏的地表</td><td>堆叠</td><td>技能剥离、右键挖走</td></tr>
+      <tr><td><b>orbit</b></td><td>绕星球公转的碎片</td><td>破坏、挖掘</td><td>小人回收</td></tr>
+      <tr><td><b>carrying</b></td><td>小人手中</td><td>回收开始</td><td>被震飞（退回 orbit）</td></tr>
+      <tr><td><b>solid</b></td><td>补好的地形、房屋、树木</td><td>修补、建造</td><td>再次被破坏</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">ACCOUNTING</span>
+stack()   → core   <span class="k">-=</span> <span class="v">1</span>  ; surface <span class="k">+=</span> <span class="v">1</span>
+dig()     → surface<span class="k">-=</span> <span class="v">1</span>  ; orbit   <span class="k">+=</span> <span class="v">1</span>
+impact(n) → surface<span class="k">-=</span> <span class="v">n</span>  ; orbit   <span class="k">+=</span> <span class="v">n</span>
+recover() → orbit  <span class="k">-=</span> <span class="v">1</span>  ; carrying<span class="k">+=</span> <span class="v">1</span>
+repair()  → carrying<span class="k">-=</span><span class="v">1</span>  ; solid   <span class="k">+=</span> <span class="v">1</span>
+build(n)  → core   <span class="k">-=</span> <span class="v">n</span>  ; solid   <span class="k">+=</span> <span class="v">n</span>
+  </div>
+
+  <h3><span class="n">1.4</span>时间与存档</h3>
+  <table>
+    <thead><tr><th style="width:130px">项目</th><th>规格</th></tr></thead>
+    <tbody>
+      <tr><td>昼夜</td><td>6 分钟一循环，只影响光照与作物速度</td></tr>
+      <tr><td>生态 tick</td><td>5 秒一次，与渲染解耦</td></tr>
+      <tr><td>自动存档</td><td>30 秒一次；页面隐藏立即存档</td></tr>
+      <tr><td>回归</td><td>按真实时间推进，单次跳变上限 30 分钟</td></tr>
+      <tr><td>存档内容</td><td>地表高度场、天体、生态值、小人、房屋、农田</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="s2">
+  <div class="sec"><span class="no">02</span>
+    <h2>星球<span class="k">MODULE 01 · PLANET</span></h2>
+  </div>
+
+  <h3><span class="n">2.1</span>材质</h3>
+  <table>
+    <thead><tr><th style="width:110px">项目</th><th>规格</th></tr></thead>
+    <tbody>
+      <tr><td>外观</td><td>地球式配色：海洋蓝底、绿色大陆、两极白帽</td></tr>
+      <tr><td>基底</td><td>低模球体，顶点 ≤ 3k，平滑法线</td></tr>
+      <tr><td>软态</td><td>硅胶捏捏乐：粗糙度 0.22，湿润高光，菲涅尔轮廓 0.3</td></tr>
+      <tr><td>硬态</td><td>粗糙度 0.82，去饱和 45%，表面泛白结壳</td></tr>
+      <tr><td>颜色</td><td>海洋 #3272A4 / 陆地 #5FA866 / 极地白 / 高光青</td></tr>
+      <tr><td>弹性</td><td>受压回弹 1.15 倍过冲，0.35s 内 2 次晃动</td></tr>
+      <tr><td>流动</td><td>缓变高度场，静止时以 0.02/s 自流平</td></tr>
+      <tr><td>滴挂</td><td>下缘 2–3 处下垂体，随形变实时更新</td></tr>
+      <tr><td>小人</td><td>球身 + 两点眼，比地表浅一号</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">2.2</span>剪切响应（核心）</h3>
+  <table>
+    <thead><tr><th style="width:130px">作用速度</th><th style="width:90px">状态</th><th>表面</th><th style="width:170px">形变</th><th style="width:110px">音效</th></tr></thead>
+    <tbody>
+      <tr><td class="num">&lt; 0.15 R/s</td><td>流体</td><td>柔软下陷，边缘外溢，高光流动</td><td>深陷 0.08R，3–6s 缓慢回填</td><td>黏稠「咕」</td></tr>
+      <tr><td class="num">0.15 – 0.5</td><td>粘弹</td><td>拉丝，凹陷边缘隆起</td><td>拉伸 1.5 倍，0.4s 回弹</td><td>「啵」</td></tr>
+      <tr><td class="num">&gt; 0.5 R/s</td><td>增稠</td><td>局部瞬间泛白、结壳、出现裂纹</td><td>凹坑仅 0.02R，整体震动，边缘碎裂</td><td>干脆「咔」</td></tr>
+      <tr><td>静止</td><td>回软</td><td>白壳 0.6s 内褪去</td><td>裂纹保留，深度不回满</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">SHEAR PARAMS</span>
+<span class="k">shear.low</span>        <span class="v">0.15</span> R/s     <span class="c">// 流体 / 粘弹分界</span>
+<span class="k">shear.high</span>       <span class="v">0.50</span> R/s     <span class="c">// 粘弹 / 增稠分界</span>
+<span class="k">stiff.soft</span>       <span class="v">0.15</span>         <span class="c">// 软态刚度</span>
+<span class="k">stiff.hard</span>       <span class="v">8.0</span>          <span class="c">// 硬态刚度</span>
+<span class="k">viscosity.soft</span>   <span class="v">2.0</span>
+<span class="k">viscosity.hard</span>   <span class="v">60.0</span>
+<span class="k">harden.decay</span>     <span class="v">0.6</span> s        <span class="c">// 硬态持续时间</span>
+<span class="k">harden.desat</span>     <span class="v">0.45</span>         <span class="c">// 泛白强度</span>
+<span class="k">leveling.rate</span>    <span class="v">0.02</span> /s      <span class="c">// 自流平速度</span>
+<span class="k">bounce.overshoot</span>  <span class="v">1.15</span>         <span class="c">// Q 弹过冲</span>
+<span class="k">bounce.duration</span>   <span class="v">0.35</span> s       <span class="c">// 回弹时长</span>
+<span class="k">bounce.wobble</span>     <span class="v">2</span>            <span class="c">// 晃动次数</span>
+  </div>
+
+  <h3><span class="n">2.3</span>堆叠与挖掘</h3>
+  <table>
+    <thead><tr><th style="width:86px">编号</th><th style="width:140px">操作</th><th>行为</th><th style="width:180px">形变</th><th style="width:50px">优先级</th></tr></thead>
+    <tbody>
+      <tr><td class="i">REQ-101</td><td>左键单击</td><td>命中点生成长出 1 块土，0.3s 缩放</td><td>慢速落点摊开，快速落点立住</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-102</td><td>左键按住拖动</td><td>每 60ms 生成一块，连续堆叠</td><td>形成山脊或围墙，接缝融合</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-103</td><td>右键单击</td><td>挖走一块粘土</td><td>凹陷，碎片弹向轨道</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-104</td><td>快速拖拽鼠标</td><td>刮过区域只留浅痕</td><td>表面瞬时增稠，颜色泛白</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-105</td><td>长按静止</td><td>指压处缓慢下陷</td><td>0.08R 深坑，松手后 3–6s 回填</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-106</td><td>堆到相邻土块</td><td>自动吸附融合</td><td>高度可叠加，上限 0.5R</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-107</td><td>独立土块达上限</td><td>最早土块合批为静态地形</td><td>无接缝</td><td class="p1">P1</td></tr>
+      <tr><td class="i">REQ-108</td><td>点击搬运中的土块</td><td>不可编辑</td><td>跟随小人</td><td class="p2">P2</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">STACK PARAMS</span>
+<span class="k">blob.radius</span>     <span class="v">0.05</span> R
+<span class="k">blob.height</span>     <span class="v">0.035</span> R
+<span class="k">blob.interval</span>   <span class="v">60</span> ms
+<span class="k">blob.max</span>        <span class="v">600</span>          <span class="c">// 超出合批</span>
+<span class="k">merge.softness</span>  <span class="v">0.6</span>
+<span class="k">chunk.angle</span>     <span class="v">12</span>°
+<span class="k">rebuild.budget</span>  <span class="v">3</span> ms/chunk，每帧 ≤ 2
+<span class="k">terrain.maxH</span>    <span class="v">0.5</span> R
+  </div>
+
+  <h3><span class="n">2.4</span>太空绘制</h3>
+  <table>
+    <thead><tr><th style="width:86px">编号</th><th style="width:120px">输入</th><th>处理</th><th style="width:170px">系统影响</th><th style="width:50px">优先级</th></tr></thead>
+    <tbody>
+      <tr><td class="i">REQ-121</td><td>闭合圆</td><td>识别为天体，平滑为球状</td><td>夜间照明，作物 +15%</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-122</td><td>点若干下</td><td>识别为星点，分布于球壳</td><td>氛围</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-123</td><td>不规则笔迹</td><td>原样挤出，不圆整</td><td>小人会抬头看</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-124</td><td>长条 / 椭圆</td><td>识别为环，沿赤道展开</td><td>天空彩带</td><td class="p1">P1</td></tr>
+      <tr><td class="i">REQ-125</td><td>长按已画天体</td><td>删除，粘土回 core</td><td>可重画</td><td class="p1">P1</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th style="width:150px">参数</th><th>值</th></tr></thead>
+    <tbody>
+      <tr><td>进入后镜头</td><td class="num">1.8R</td></tr>
+      <tr><td>星球画面占比</td><td class="num">25%</td></tr>
+      <tr><td>生效区域</td><td>球体轮廓外的环形区</td></tr>
+      <tr><td>预览时长</td><td class="num">0.6 s</td></tr>
+      <tr><td>天体上限</td><td class="num">12</td></tr>
+      <tr><td>笔迹上限</td><td class="num">40</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">2.5</span>异常</h3>
+  <table>
+    <thead><tr><th style="width:190px">场景</th><th>处理</th></tr></thead>
+    <tbody>
+      <tr><td>每秒点击 &gt; 10 次</td><td>合并为大块堆叠，限制生成速率</td></tr>
+      <tr><td>堆到高度上限</td><td>新土沿侧面滑落，不产生尖刺</td></tr>
+      <tr><td>点击背面</td><td>星球半透明，露出背面轮廓后落点</td></tr>
+      <tr><td>core 耗尽</td><td>堆叠暂停，其余操作不受影响</td></tr>
+      <tr><td>帧率 &lt; 45fps</td><td>降低重建频率，跳过不可见 chunk</td></tr>
+      <tr><td>存档损坏</td><td>回退最近一次自动存档</td></tr>
+    </tbody>
+  </table>
+
+  <div class="dod">
+    <div class="t">ACCEPTANCE · 02</div>
+    <ul>
+      <li>单击到土块出现 ≤ 100ms</li>
+      <li>慢压与快击的形变深度差异 ≥ 4 倍</li>
+      <li>按压回弹有 2 次可见过冲，观感像捏捏乐</li>
+      <li>快击后表面泛白在 1 帧内可见，0.6s 内恢复</li>
+      <li>连续堆 200 块，帧率 ≥ 45fps，无可见接缝</li>
+      <li>单次 chunk 重建 ≤ 3ms</li>
+      <li>缩放全程不穿模、不抖动</li>
+      <li>三笔内画出可辨认月亮，挤出无破面</li>
+      <li>刷新后地形、天体、生态进度完整恢复</li>
+    </ul>
+  </div>
+</section>
+
+<section id="s3">
+  <div class="sec"><span class="no">03</span>
+    <h2>破坏<span class="k">MODULE 02 · IMPACT</span></h2>
+  </div>
+
+  <h3><span class="n">3.1</span>输入通道</h3>
+  <table>
+    <thead><tr><th style="width:110px">通道</th><th style="width:220px">适用</th><th>限制</th><th style="width:70px">默认</th></tr></thead>
+    <tbody>
+      <tr><td><b>手机体感</b></td><td>坐着、躺着、多人</td><td>需扫码配对、同一网络</td><td>推荐</td></tr>
+      <tr><td><b>摄像头</b></td><td>站着、演示、录视频</td><td>挑光线与站位</td><td>手动</td></tr>
+      <tr><td><b>键鼠 / 触屏</b></td><td>随时随地</td><td>无身体参与</td><td>兜底</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">INPUT CONTRACT</span>
+{ <span class="k">skill</span>: <span class="v">"punch" | "slash" | "boom"</span>,
+  <span class="k">power</span>: <span class="v">0.0 – 1.0</span>,
+  <span class="k">direction</span>: <span class="v">Vec3</span>,
+  <span class="k">point</span>: <span class="v">Vec3</span>,
+  <span class="k">t</span>: <span class="v">timestamp</span> }
+
+GestureProvider  → MediaPipe Hands 21 点
+MotionProvider   → DeviceMotion / DeviceOrientation
+PointerProvider  → 点击 / 拖拽 / 长按蓄力
+  </div>
+
+  <h3><span class="n">3.2</span>手机体感</h3>
+  <table>
+    <thead><tr><th style="width:86px">编号</th><th style="width:130px">项目</th><th>规格</th></tr></thead>
+    <tbody>
+      <tr><td class="i">REQ-201</td><td>配对</td><td>二维码含房间号 + 局域网地址；扫码到可操作 ≤ 10s，成功率 ≥ 90%</td></tr>
+      <tr><td class="i">REQ-202</td><td>链路</td><td>WebRTC DataChannel 直连，握手 ≤ 2s；失败回退 WebSocket 中继</td></tr>
+      <tr><td class="i">REQ-203</td><td>延迟</td><td>端到端 ≤ 80ms，目标 60ms</td></tr>
+      <tr><td class="i">REQ-204</td><td>采样</td><td>30Hz，可降 20Hz；连续 10 分钟耗电 &lt; 5%</td></tr>
+      <tr><td class="i">REQ-205</td><td>拳击</td><td>前推加速度峰值过阈 + 手腕前倾</td></tr>
+      <tr><td class="i">REQ-206</td><td>斩击</td><td>横向挥动角速度过阈，切面取挥动轴</td></tr>
+      <tr><td class="i">REQ-207</td><td>爆炸</td><td>上下摇晃两次或双击屏幕，蓄力越久威力越大</td></tr>
+      <tr><td class="i">REQ-208</td><td>授权</td><td>iOS 必须由用户手势触发运动传感器授权</td></tr>
+      <tr><td class="i">REQ-209</td><td>断连</td><td>3s 无心跳提示并自动切键鼠</td></tr>
+      <tr><td class="i">REQ-210</td><td>反馈</td><td>命中时震动与电脑音效同帧，屏幕闪技能色</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">3.3</span>技能</h3>
+  <table>
+    <thead><tr><th style="width:66px">技能</th><th style="width:120px">出招</th><th>破坏形态</th><th style="width:64px">剥离</th><th style="width:60px">冷却</th><th style="width:56px">碎片</th></tr></thead>
+    <tbody>
+      <tr><td><b>拳击</b></td><td>握拳前推 / 手机前刺</td><td>命中点结壳，向内凹 0.02R，土块四周崩散</td><td class="num">8</td><td class="num">0.25s</td><td class="num">5</td></tr>
+      <tr><td><b>斩击</b></td><td>手掌斜劈 / 手机横挥</td><td>笔直切面，切口两侧错位，边缘脆裂</td><td class="num">15</td><td class="num">0.60s</td><td class="num">9</td></tr>
+      <tr><td><b>爆炸</b></td><td>双掌外推 / 长按蓄力</td><td>大面积结壳后炸开，塌陷，碎片环状飞出</td><td class="num">40</td><td class="num">1.50s</td><td class="num">24</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">SKILL PARAMS</span>
+<span class="k">punch</span> { radius <span class="v">0.08</span>R, depth <span class="v">0.02</span>R, impulse <span class="v">1.0</span> }
+<span class="k">slash</span> { length <span class="v">0.35</span>R, width <span class="v">0.012</span>R, impulse <span class="v">0.8</span> }
+<span class="k">boom</span>  { radius <span class="v">0.30</span>R, depth <span class="v">0.10</span>R, impulse <span class="v">2.4</span> }
+  </div>
+
+  <h3><span class="n">3.4</span>打击感</h3>
+  <table>
+    <thead><tr><th style="width:100px">层次</th><th>拳击</th><th>斩击</th><th>爆炸</th></tr></thead>
+    <tbody>
+      <tr><td><b>顿帧</b></td><td>35ms</td><td>25ms + 0.15s 慢放</td><td>70ms + 0.3s 冲击延迟</td></tr>
+      <tr><td><b>震动</b></td><td>0.2，短促</td><td>0.15，横向</td><td>0.7，两次余震</td></tr>
+      <tr><td><b>材质</b></td><td>局部泛白结壳</td><td>切面泛白 + 脆裂</td><td>大面积结壳后剥落</td></tr>
+      <tr><td><b>形变</b></td><td>浅凹 + 边缘隆起</td><td>切口 + 错位</td><td>塌陷 + 环状剥离</td></tr>
+      <tr><td><b>碎片</b></td><td>5 块弹散</td><td>9 块沿切面滑落</td><td>24 块环状高速</td></tr>
+      <tr><td><b>音效</b></td><td>「咚」+ 挤压尾音</td><td>「唰」+ 空气切断</td><td>「轰」+ 0.12s 后碎裂</td></tr>
+      <tr><td><b>界面</b></td><td>准星收缩</td><td>斜向白光</td><td>泛白 2 帧 + 冲击环</td></tr>
+      <tr><td><b>触觉</b></td><td>20ms</td><td>10ms ×2</td><td>80ms + 40ms</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">TIMING · L2</span>
+t-80ms    whoosh 0.6
+t+0       hitstop · 冲量 · impact · 震动 · 碎片 · 小人受力
+t+45ms    hitstop 结束 · 冲击环 · 回弹
+t+45ms    debris 尾音 · 连击 +1
+t+300ms   状态归位
+  </div>
+
+  <h3><span class="n">3.5</span>降级与防误触</h3>
+  <table>
+    <thead><tr><th style="width:150px">问题</th><th style="width:210px">策略</th><th>参数</th></tr></thead>
+    <tbody>
+      <tr><td>关键点抖动</td><td>One Euro 滤波</td><td>mincutoff 1.0，beta 0.007</td></tr>
+      <tr><td>手机噪声</td><td>120ms 滑窗 + 峰值检测</td><td>阈值随校准调整</td></tr>
+      <tr><td>置信度不足</td><td>保持上一帧，0.4s 后暂停</td><td>阈值 0.6</td></tr>
+      <tr><td>误触发</td><td>连续 3 帧确认 + 250ms 冷却</td><td>同技能不重复</td></tr>
+      <tr><td>握法不同</td><td>首次校准建立基准</td><td>自动识别横竖握</td></tr>
+      <tr><td>无摄像头 / 配对失败</td><td>键鼠兜底</td><td>A / S / D 对应三技能</td></tr>
+    </tbody>
+  </table>
+
+  <div class="dod">
+    <div class="t">ACCEPTANCE · 03</div>
+    <ul>
+      <li>手机配对 ≤ 10s，同网络成功率 ≥ 90%</li>
+      <li>手机延迟 ≤ 80ms，摄像头 ≤ 100ms</li>
+      <li>三类动作识别率 ≥ 85%，误触发 ≤ 1 次/分钟</li>
+      <li>三种技能使用占比最高值 ≤ 70%</li>
+      <li>顿帧、音效、震动、碎片同帧，偏差 ≤ 1 帧</li>
+      <li>拒绝传感器后键鼠可完成全部 P0 技能</li>
+    </ul>
+  </div>
+</section>
+
+<section id="s4">
+  <div class="sec"><span class="no">04</span>
+    <h2>小人<span class="k">MODULE 03 · MINIONS</span></h2>
+  </div>
+
+  <h3><span class="n">4.1</span>行为</h3>
+  <table>
+    <thead><tr><th style="width:70px">序号</th><th style="width:90px">行为</th><th>规则</th><th style="width:90px">耗时</th></tr></thead>
+    <tbody>
+      <tr><td class="num">01</td><td>发现</td><td>抬头看到轨道碎片，抬手指一下</td><td class="num">0.8s</td></tr>
+      <tr><td class="num">02</td><td>召集</td><td>附近 1–3 个小人跟来</td><td class="num">1.2s</td></tr>
+      <tr><td class="num">03</td><td>回收</td><td>弹弓或钩爪把碎片拉到地表</td><td class="num">1.5s</td></tr>
+      <tr><td class="num">04</td><td>搬运</td><td>抱着土块走向缺口，途中会绊倒</td><td class="num">3–6s</td></tr>
+      <tr><td class="num">05</td><td>修补</td><td>把土按上，缺口隆成新丘</td><td class="num">1.0s</td></tr>
+      <tr><td class="num">06</td><td>欢呼</td><td>举双手蹦两下</td><td class="num">0.8s</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">4.2</span>修补规则</h3>
+  <table>
+    <thead><tr><th style="width:86px">编号</th><th>规则</th><th style="width:240px">参数</th><th style="width:50px">优先级</th></tr></thead>
+    <tbody>
+      <tr><td class="i">REQ-301</td><td>优先级</td><td>缺口体积降序，同体积距离升序</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-302</td><td>提速</td><td>参与人数每 +1，耗时 ×0.85，下限 0.6</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-303</td><td>结果</td><td>不还原原貌，形成新丘或台地</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-304</td><td>可打断</td><td>被炸后小人震飞、土块掉落，之后重捡</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-305</td><td>存活性</td><td>不消失；飞出星球的被弹回地表</td><td class="p0">P0</td></tr>
+      <tr><td class="i">REQ-306</td><td>陷落</td><td>静止站立 4s 后下陷 0.01R，拔脚回位</td><td class="p2">P2</td></tr>
+      <tr><td class="i">REQ-307</td><td>玩家协助</td><td>点击缺口标记修复点；可拖土块直接补</td><td class="p1">P1</td></tr>
+      <tr><td class="i">REQ-308</td><td>被打断三次</td><td>跺脚，停止工作 8s 后恢复</td><td class="p1">P1</td></tr>
+      <tr><td class="i">REQ-309</td><td>碎片上限</td><td>轨道满 60 块后不再生成，直接并入地表</td><td class="p0">P0</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">4.3</span>建造与种田</h3>
+  <table>
+    <thead><tr><th style="width:90px">项目</th><th style="width:200px">阶段</th><th>规则</th></tr></thead>
+    <tbody>
+      <tr><td rowspan="3"><b>建造</b></td><td>地基</td><td>消耗 core，只建在坡度 &lt; 15° 的空地</td></tr>
+      <tr><td>墙体</td><td>20–40s，进度可见</td></tr>
+      <tr><td>屋顶</td><td>完成后提供夜间照明点与休息位</td></tr>
+      <tr><td rowspan="3"><b>种田</b></td><td>开垦</td><td>自主选择平缓区域</td></tr>
+      <tr><td>生长</td><td>基础 90s；有月亮 −15%，临河 −25%</td></tr>
+      <tr><td>收割</td><td>产量转为建造速度</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">4.4</span>生态演替</h3>
+  <table>
+    <thead><tr><th style="width:100px">生态值</th><th style="width:90px">状态</th><th>世界</th></tr></thead>
+    <tbody>
+      <tr><td class="num">0 – 20</td><td>荒芜</td><td>裸土与坑，星球灰暗，小人少</td></tr>
+      <tr><td class="num">20 – 40</td><td>复苏</td><td>第一间房、第一块田，田里有苗</td></tr>
+      <tr><td class="num">40 – 60</td><td>生长</td><td>草与灌木出现，地表转绿</td></tr>
+      <tr><td class="num">60 – 80</td><td>繁茂</td><td>低洼处生河，空地长树</td></tr>
+      <tr><td class="num">80 – 100</td><td>丰饶</td><td>成片树林，夜间亮灯</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">ECO FORMULA · 5s TICK</span>
+<span class="k">eco</span> = <span class="v">0.45</span> × 修复完成度
+    + <span class="v">0.20</span> × 建筑覆盖率
+    + <span class="v">0.15</span> × 农田覆盖率
+    + <span class="v">0.20</span> × 光照加成
+
+trees  = floor(eco / <span class="v">10</span>)   <span class="c">// 上限 40</span>
+rivers = eco ≥ <span class="v">60</span> ? 1–2 : 0 <span class="c">// 仅低洼处</span>
+  </div>
+
+  <div class="dod">
+    <div class="t">ACCEPTANCE · 04</div>
+    <ul>
+      <li>小人不消失、不穿进星球，落地 3s 内站起</li>
+      <li>炸出缺口后 5s 内至少 1 个小人前往回收</li>
+      <li>单个缺口补平耗时 10–25s</li>
+      <li>补出的地形与原貌明显不同</li>
+      <li>15 分钟内生态值可达 40 并出现第一间房</li>
+      <li>20 小人 + 30 碎片同屏，帧率下降 ≤ 15%</li>
+    </ul>
+  </div>
+</section>
+
+<section id="s5">
+  <div class="sec"><span class="no">05</span>
+    <h2>界面<span class="k">INTERFACE</span></h2>
+  </div>
+
+  <h3><span class="n">5.1</span>主界面</h3>
+  <div class="stage">
+    <div class="screen">
+      <div class="s-top">
+        <div class="eco"><span>ECO 46</span><i></i></div>
+        <div><span class="dot"></span>MOBILE · 58ms</div>
+      </div>
+      <div class="orbit"></div>
+      <div class="planet">
+        <div class="cont ca"></div><div class="cont cb"></div><div class="cont cc"></div>
+        <div class="cap capn"></div><div class="cap caps"></div>
+        <div class="gloss"></div>
+        <div class="hard"></div>
+        <div class="blob"></div>
+        <div class="drip dp1"></div><div class="drip dp2"></div>
+      </div>
+      <div class="frag f1"></div><div class="frag f2"></div><div class="frag f3"></div>
+      <div class="minion m1"></div><div class="minion m2"></div><div class="minion m3"></div>
+
+      <div class="rail l">
+        <div class="mbtn on">捏</div>
+        <div class="mbtn">砸</div>
+        <div class="mbtn">看</div>
+      </div>
+      <div class="rail r">
+        <div class="rbtn on">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+            <circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/>
+            <path d="M12 2.2v3.4M12 18.4v3.4M2.2 12h3.4M18.4 12h3.4"/>
+          </svg>
+        </div>
+        <div class="rbtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M4.5 19.5L19.5 4.5"/><path d="M9.5 19.5L19.5 9.5" opacity=".45"/>
+          </svg>
+        </div>
+        <div class="rbtn">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2l2.1 6.1 6.1-2.1-3.5 5.4 5.3 3.4-6.4.7L12 22l-2.6-6.5-6.4.7 5.3-3.4L4.8 6l6.1 2.1z"/>
+          </svg>
+        </div>
+      </div>
+      <div class="s-bot"><span>太空画笔</span><span>复位</span><span class="hi">回放</span><span>设置</span></div>
+    </div>
+    <div class="caption"><b>FIG 01</b><span>主界面</span></div>
+  </div>
+
+  <table>
+    <thead><tr><th style="width:100px">区域</th><th style="width:230px">内容</th><th style="width:150px">规格</th><th>规则</th></tr></thead>
+    <tbody>
+      <tr><td><b>中央</b></td><td>星球、碎片、小人、天体</td><td>占屏高 45%–55%</td><td>不压星球轮廓</td></tr>
+      <tr><td><b>顶部</b></td><td>生态值、输入源、延迟</td><td>高 40px</td><td>生态值用细条</td></tr>
+      <tr><td><b>左轨</b></td><td>捏 / 砸 / 看</td><td>30px 方块</td><td>「看」隐藏全部按钮</td></tr>
+      <tr><td><b>右轨</b></td><td>拳 / 斩 / 爆</td><td>直径 38px</td><td>同时只激活一个</td></tr>
+      <tr><td><b>底部</b></td><td>画笔 / 复位 / 回放 / 设置</td><td>高 42px</td><td>最多 4 项</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">5.2</span>太空绘制</h3>
+  <div class="stage">
+    <div class="screen space">
+      <div class="s-top">
+        <div class="eco"><span>DRAW MODE</span><i></i></div>
+        <div>ESC 返回</div>
+      </div>
+      <div class="orbit"></div>
+      <div class="planet">
+        <div class="cont ca"></div><div class="cont cb"></div>
+        <div class="cap capn"></div><div class="cap caps"></div>
+        <div class="gloss"></div>
+      </div>
+      <div class="moon"></div>
+      <div class="s-bot"><span class="hi">撤销</span><span>笔触</span><span>ESC 完成</span></div>
+    </div>
+    <div class="caption"><b>FIG 02</b><span>太空绘制</span></div>
+  </div>
+
+  <h3><span class="n">5.3</span>手机手柄</h3>
+  <div class="two">
+    <div>
+      <table style="margin-top:0">
+        <thead><tr><th style="width:80px">元素</th><th>规格</th></tr></thead>
+        <tbody>
+          <tr><td>顶部</td><td>连接状态点 + 延迟毫秒</td></tr>
+          <tr><td>主体</td><td>三个技能块，选中高亮</td></tr>
+          <tr><td>底部</td><td>动作提示一行</td></tr>
+          <tr><td>反馈</td><td>命中震动 + 闪技能色</td></tr>
+          <tr><td>不采集</td><td>摄像头、位置、麦克风</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <div class="phone">
+        <div class="ph-top"><i></i><span>58ms</span></div>
+        <div class="ph-btn on"><b>拳</b><span>前推</span></div>
+        <div class="ph-btn"><b>斩</b><span>横挥</span></div>
+        <div class="ph-btn"><b>爆</b><span>长按蓄力</span></div>
+        <div class="ph-foot">握住手机 用力挥</div>
+      </div>
+      <div class="caption" style="justify-content:center"><b>FIG 03</b><span>手机手柄</span></div>
+    </div>
+  </div>
+
+  <h3><span class="n">5.4</span>引导与状态</h3>
+  <table>
+    <thead><tr><th style="width:80px">步骤</th><th style="width:220px">文案</th><th>动作</th></tr></thead>
+    <tbody>
+      <tr><td class="i">STEP 1</td><td>点星球，能长出土来</td><td>高亮球面，等第一次点击</td></tr>
+      <tr><td class="i">STEP 2</td><td>试试按住不动</td><td>演示慢压下陷</td></tr>
+      <tr><td class="i">STEP 3</td><td>选个技能，砸一下</td><td>默认键鼠，不卡配对</td></tr>
+      <tr><td class="i">STEP 4</td><td>太空里也能画</td><td>引导画圆，变成月亮</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th style="width:170px">状态</th><th style="width:280px">表现</th><th>可做</th></tr></thead>
+    <tbody>
+      <tr><td>手机未配对</td><td>技能栏下方「手机当手柄 →」</td><td>继续用键鼠</td></tr>
+      <tr><td>手机断连</td><td>输入源变灰「手机掉线了」</td><td>自动切键鼠</td></tr>
+      <tr><td>摄像头未授权</td><td>图标加锁，不弹窗</td><td>点击重新请求</td></tr>
+      <tr><td>core 耗尽</td><td>「等小人搬土回来」</td><td>等待 / 协助 / 拆建筑</td></tr>
+      <tr><td>帧率过低</td><td>角落「性能模式」</td><td>自动降级</td></tr>
+      <tr><td>星球被炸惨</td><td>色调不变灰</td><td>无惩罚</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">5.5</span>文案规则</h3>
+  <table>
+    <thead><tr><th style="width:120px">项目</th><th>规格</th></tr></thead>
+    <tbody>
+      <tr><td>语气</td><td>口语，不用「请」「您」</td></tr>
+      <tr><td>教学</td><td>≤ 12 字，一句一个动作</td></tr>
+      <tr><td>小人的话</td><td>只抱怨与感叹，不承担教学</td></tr>
+      <tr><td>破坏用语</td><td>「哎呀」「我的房子！」，不用「击败」</td></tr>
+      <tr><td>禁用词</td><td>充值、签到、任务、排行榜、每日奖励</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="s6">
+  <div class="sec"><span class="no">06</span>
+    <h2>技术<span class="k">IMPLEMENTATION</span></h2>
+  </div>
+
+  <h3><span class="n">6.1</span>分层</h3>
+  <div class="spec"><span class="cap">ARCHITECTURE</span>
+<span class="k">表现</span>    three.js · 星球网格 · 非牛顿材质 · 小人骨骼 · 粒子 · 后期
+<span class="k">交互</span>    InputProvider ×3 · 技能调度 · 打击感管线 · 太空画笔
+<span class="k">逻辑</span>    WorldEvent 总线 · 粘土账本 · 小人 AI · 生态 tick
+<span class="k">世界</span>    球面坐标 · OrbitRoot · 球面相机 · 昼夜
+<span class="k">粘土</span>    高度场 + 隐式场融合 · Marching Cubes · chunk 增量重建
+<span class="k">材质</span>    剪切率 → 刚度 / 粘度 / 泛白 插值
+<span class="k">传感</span>    MediaPipe Hands（Worker）· WebRTC DataChannel
+<span class="k">数据</span>    JSON 配置 · IndexedDB 存档 · 埋点队列
+  </div>
+
+  <h3><span class="n">6.2</span>难点</h3>
+  <table>
+    <thead><tr><th style="width:130px">难点</th><th style="width:270px">问题</th><th>解法</th></tr></thead>
+    <tbody>
+      <tr><td><b>剪切响应</b></td><td>同一表面要同时表现软、粘、硬三种状态</td><td>按最近 120ms 的位移速度算剪切率，插值刚度与着色；硬态计时 0.6s 回落</td></tr>
+      <tr><td><b>粘土重建</b></td><td>每次点击都改地形，全量重建必卡</td><td>高度场 + 隐式融合，只重建 12° chunk；Worker 计算；每帧 ≤ 2 个</td></tr>
+      <tr><td><b>球面公转</b></td><td>天体、碎片、小人同处一个运动系</td><td>全部挂 OrbitRoot，只转根节点；星球反向自转；不做引力</td></tr>
+      <tr><td><b>双传感器</b></td><td>频率、噪声、延迟不同</td><td>统一 InputProvider，技能层只认 skill / power / direction</td></tr>
+      <tr><td><b>生态模拟</b></td><td>20 小人 + 建造 + 树河</td><td>AI 与生态 5s tick，表现层插值；树河对象池</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.3</span>性能预算</h3>
+  <table>
+    <thead><tr><th style="width:150px">指标</th><th style="width:120px">目标</th><th style="width:150px">底线</th><th>保障</th></tr></thead>
+    <tbody>
+      <tr><td>帧率</td><td class="num">60 fps</td><td class="num">45 / 30</td><td>低多边形、无实时阴影、特效池化</td></tr>
+      <tr><td>chunk 重建</td><td class="num">≤ 3 ms</td><td class="num">≤ 6 ms</td><td>增量、Worker、可视优先</td></tr>
+      <tr><td>独立土块</td><td class="num">≤ 600</td><td class="num">≤ 900</td><td>超限合批</td></tr>
+      <tr><td>轨道碎片</td><td class="num">≤ 60</td><td class="num">≤ 90</td><td>对象池</td></tr>
+      <tr><td>同屏小人</td><td class="num">20</td><td class="num">30</td><td>简化骨骼、低频 AI</td></tr>
+      <tr><td>手势推理</td><td class="num">30 fps</td><td class="num">20 fps</td><td>640×480、Worker、跳帧</td></tr>
+      <tr><td>手机延迟</td><td class="num">60 ms</td><td class="num">120 ms</td><td>局域网直连、端侧判定</td></tr>
+      <tr><td>首屏</td><td class="num">≤ 2 s</td><td class="num">≤ 4 s</td><td>程序化星球、懒加载</td></tr>
+      <tr><td>内存</td><td class="num">≤ 400 MB</td><td class="num">≤ 600 MB</td><td>chunk 卸载、纹理复用</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.4</span>验证顺序</h3>
+  <table>
+    <thead><tr><th style="width:66px">编号</th><th style="width:290px">验证内容</th><th>通过判定</th><th style="width:56px">工时</th></tr></thead>
+    <tbody>
+      <tr><td class="i">POC-1</td><td>堆土 + chunk 重建</td><td>无接缝、单次 ≤ 3ms、45fps</td><td class="num">4 d</td></tr>
+      <tr><td class="i">POC-2</td><td>剪切响应（慢压 / 快击）</td><td>深度差 ≥ 4 倍，泛白 1 帧内可见</td><td class="num">3 d</td></tr>
+      <tr><td class="i">POC-3</td><td>手机扫码 + 体感延迟</td><td>配对 ≤ 10s、端到端 ≤ 80ms</td><td class="num">2 d</td></tr>
+      <tr><td class="i">POC-4</td><td>拳 / 斩 / 爆 手感</td><td>5 人能准确区分</td><td class="num">3 d</td></tr>
+      <tr><td class="i">POC-5</td><td>碎片入轨 + 小人回收</td><td>10s 内看到完整搬运，无穿模</td><td class="num">3 d</td></tr>
+      <tr><td class="i">POC-6</td><td>太空画笔挤出</td><td>三笔内可辨认，无破面</td><td class="num">2 d</td></tr>
+      <tr><td class="i">POC-7</td><td>手机横屏可用</td><td>中端安卓 ≥ 30fps</td><td class="num">1 d</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="s7">
+  <div class="sec"><span class="no">07</span>
+    <h2>埋点与排期<span class="k">METRICS &amp; PLAN</span></h2>
+  </div>
+
+  <h3><span class="n">7.1</span>埋点</h3>
+  <table>
+    <thead><tr><th style="width:160px">事件</th><th style="width:150px">时机</th><th>字段</th></tr></thead>
+    <tbody>
+      <tr><td class="i">clay_stack</td><td>堆一块土</td><td>位置、连续数、落点速度</td></tr>
+      <tr><td class="i">clay_shear</td><td>慢压 / 快击</td><td>剪切率、状态（流体/粘弹/增稠）、深度</td></tr>
+      <tr><td class="i">clay_dig</td><td>挖走一块</td><td>位置、深度</td></tr>
+      <tr><td class="i">space_draw</td><td>完成绘制</td><td>分类、长度、是否撤销</td></tr>
+      <tr><td class="i">skill_trigger</td><td>技能生效</td><td>技能、输入源、力度、延迟、剥离量</td></tr>
+      <tr><td class="i">fragment_spawn</td><td>碎片入轨</td><td>来源、数量、初速</td></tr>
+      <tr><td class="i">recover_start</td><td>开始回收</td><td>人数、距离、缺口体积</td></tr>
+      <tr><td class="i">repair_done</td><td>缺口补平</td><td>耗时、块数、是否被打断</td></tr>
+      <tr><td class="i">eco_change</td><td>每 5 秒</td><td>生态值、树数、河数</td></tr>
+      <tr><td class="i">perf_sample</td><td>每 10 秒</td><td>fps、重建耗时、推理耗时、机型</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th style="width:120px">层级</th><th>指标</th></tr></thead>
+    <tbody>
+      <tr><td>核心</td><td>完整循环次数（捏 → 砸 → 搬 → 长）</td></tr>
+      <tr><td>过程</td><td>人均堆叠数、三技能分布、碎片回收率、首次建造耗时</td></tr>
+      <tr><td>质量</td><td>识别准确率、端到端延迟、掉帧率</td></tr>
+      <tr><td>不采集</td><td>摄像头画面、手部关键点原始数据、传感器原始数据</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">7.2</span>排期</h3>
+  <table>
+    <thead><tr><th style="width:90px">阶段</th><th style="width:70px">周期</th><th>交付</th><th style="width:160px">完成标志</th></tr></thead>
+    <tbody>
+      <tr><td><b>POC</b></td><td class="num">15 d</td><td>七个验证项，占位美术</td><td>手感与延迟达标</td></tr>
+      <tr><td><b>闭环</b></td><td class="num">6 周</td><td>堆叠、剪切响应、三技能、双通道、回收、修补、引导</td><td>可完整玩 15 分钟</td></tr>
+      <tr><td><b>生态</b></td><td class="num">6 周</td><td>建造、种田、生态值、树河、离线结算、回放</td><td>世界能自行变化</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th style="width:150px">本期不做</th><th>原因</th></tr></thead>
+    <tbody>
+      <tr><td>多人、季节、天气</td><td>闭环未验证前不扩展</td></tr>
+      <tr><td>UGC、分享平台</td><td>依赖用户规模</td></tr>
+      <tr><td>账号、支付、皮肤</td><td>与验证无关</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<div class="foot">
+  <span>捏捏星球 · 开发规格</span>
+  <span>WEB / MOBILE SENSOR · 2026.12</span>
+</div>
+
+</main>
+</body>
+</html>

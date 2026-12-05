@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>捏捏星球 · Kryptonite</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='%233272a4'/><circle cx='11' cy='12' r='5' fill='%235fa866'/><circle cx='20' cy='19' r='4' fill='%235fa866'/></svg>" />
+  <link rel="stylesheet" href="./src/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <canvas id="stage"></canvas>
+
+    <header class="hud-top">
+      <div class="eco">
+        <span class="label">ECO</span>
+        <span class="bar"><i id="eco-bar"></i></span>
+        <span id="eco-val" class="val">0</span>
+      </div>
+      <div class="clay">
+        <span class="label">CLAY</span>
+        <span id="clay-val" class="val">1000</span>
+      </div>
+      <div class="src" id="src-chip" title="输入源">
+        <i></i><span id="src-label">POINTER</span>
+      </div>
+    </header>
+
+    <aside class="rail rail-left">
+      <button class="mode on" data-mode="mold" title="捏">捏</button>
+      <button class="mode" data-mode="smash" title="砸">砸</button>
+      <button class="mode" data-mode="watch" title="看">看</button>
+    </aside>
+
+    <aside class="rail rail-right">
+      <button class="skill on" data-skill="punch" title="拳击 [1]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/>
+          <path d="M12 2.2v3.4M12 18.4v3.4M2.2 12h3.4M18.4 12h3.4"/>
+        </svg>
+        <span class="cd"></span>
+      </button>
+      <button class="skill" data-skill="slash" title="斩击 [2]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M4.5 19.5L19.5 4.5"/><path d="M9.5 19.5L19.5 9.5" opacity=".45"/>
+        </svg>
+        <span class="cd"></span>
+      </button>
+      <button class="skill" data-skill="boom" title="爆炸 [3]">
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2l2.1 6.1 6.1-2.1-3.5 5.4 5.3 3.4-6.4.7L12 22l-2.6-6.5-6.4.7 5.3-3.4L4.8 6l6.1 2.1z"/>
+        </svg>
+        <span class="cd"></span>
+      </button>
+    </aside>
+
+    <footer class="hud-bottom">
+      <button id="btn-input">输入源：键鼠</button>
+      <span class="sep"></span>
+      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · 拖动空白转视角 · 1/2/3 技能</span>
+      <span class="sep"></span>
+      <button id="btn-reset">重置星球</button>
+    </footer>
+
+    <div class="cursor-hint" id="cursor-hint">点击星球，长出第一块土</div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
