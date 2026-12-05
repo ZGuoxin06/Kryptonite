@@ -14,6 +14,33 @@ python -m http.server 5173        # http://localhost:5173
 npm run serve                     # npx serve .
 ```
 
+## 手机手柄
+
+手机和电脑连同一 Wi-Fi，手机浏览器用 **HTTPS** 打开 `https://<电脑局域网 IP>:5174/phone.html`
+（桌面页右下角「手机手柄」面板可展开二维码直接扫）。PC 页面仍走 `http://<电脑局域网 IP>:5173`。
+
+- 体感必须 HTTPS（secure context）：`server.mjs` 同时监听 http 5173（PC）与 https 5174（手机）；首次启动自动用 Git 自带 openssl 在 `certs/` 生成自签证书（SAN 含当前局域网 IPv4，10 年有效）
+- 首次手机打开会提示证书不受信任：Android Chrome 点「高级 → 继续前往」；iOS Safari 点「显示详细信息 → 访问此网站」
+- 换网络 / IP 变化后：删掉 `certs/` 目录重启服务会自动重新生成
+- 体感招式按「速度 + 方向」识别：向电脑方向推出 = 拳击；横挥 / 竖劈 = 斩击；拉回自己 = 爆破
+- 力度跟随挥速：峰值速度归一化为 power（0.35–1），桌面端破坏深度与碎片量按 power 缩放，手机端命中提示也带百分比
+- 触摸兜底：点按 = 捏土；横滑 = 斩击；长按 = 蓄力爆炸；底部三个按钮手动出招
+- 命中时手机震动（Android）、闪技能色、累计命中数；手机 HUD 显示最近一招与力度条；桌面端右下角显示连接状态
+- 链路：`server.mjs` 内置 SSE + POST（`/api/events`、`/api/phone`、`/api/hit`），零依赖
+- 识别参数集中在 `src/phone/swing.js` 的 `SWING_DEFAULTS`（起挥阈值、速度→力度区间、冷却、方向主导比）
+- 体感打不开时页面分级提示：非 HTTPS →「需要 HTTPS 打开」（顶部横幅一键切到 5174）；HTTPS 下仍没有 DeviceMotionEvent →「此浏览器无运动传感器接口，请换 Chrome」；授权被拒或超时 →「权限被拒绝，检查设置」。http 下触摸和按钮照常可用
+
+## 摄像头体感（桌面摄像头）
+
+用电脑摄像头识别手臂动作，出招与手机/键鼠共用同一条技能管线（`Game.cast` → `SkillSystem`：拳 / 斩 / 爆，速度决定力度）。
+
+- 必须用 **HTTPS** 打开 PC 页面：`https://<电脑局域网 IP>:5174/`（自签证书首次访问点「高级 → 继续前往」）；http 页面上点开关会提示改用 HTTPS 并给出链接
+- 左下角「摄像头体感」胶囊 → 开启摄像头 → 浏览器允许权限；需要站在画面里、露出肩和双手
+- 招式：朝镜头推近 = 拳击；横向 / 纵向挥动 = 斩击；向回收 = 爆炸；挥得越快破坏越强，面板显示最近一招与力度
+- 姿态模型 MediaPipe Pose Landmarker Lite，资源在 `vendor/mediapipe/`（`vision_bundle.mjs` + wasm + `.task`），本地离线运行，无 CDN 运行时依赖
+- 识别参数集中在 `src/input/camera-gesture.js` 的 `CAMERA_DEFAULTS`（起挥/收招阈值、速度→力度区间、z 主导比、冷却）
+- 模型加载失败 / 无摄像头 / 权限被拒都会在面板内给出对应提示；手机手柄与键鼠输入不受影响
+
 three.js 已放在 `vendor/three.module.js`，通过 `index.html` 里的 import map 引入。
 
 ## 操作
@@ -43,7 +70,7 @@ three.js 已放在 `vendor/three.module.js`，通过 `index.html` 里的 import 
 | --- | --- |
 | `src/input/GestureProvider.js` | 骨架，待接入 MediaPipe Hands |
 | `src/input/MotionProvider.js` | 已实现 WebSocket 接收，等待手机端与 8787 端口服务 |
-| 手机端网页 | 未实现 |
+| 手机端网页 | 已实现（`phone.html`，SSE + POST 链路） |
 
 ## 目录
 

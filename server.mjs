@@ -1,0 +1,374 @@
+#!/usr/bin/env node
+/**
+ * 捏捏星球 · 零依赖静态服务器
+ * 用法：node server.mjs [httpPort] [httpsPort]
+ *   默认 http 5173，https = http + 1（手机体感需要 secure context）。
+ *   证书缺失时启动阶段用 Git 自带 openssl 自动生成到 certs/（含 SAN: 局域网 IP）。
+ * 监听 0.0.0.0；只读服务当前目录。
+ */
+import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+
+const port = Number(process.argv[2] || process.env.PORT || 5173);
+const httpsPort = Number(process.env.HTTPS_PORT || process.argv[3] || port + 1);
+const root = resolve(process.cwd());
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.map': 'application/json',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const sseClients = new Set();
+const MAX_BODY = 16 * 1024;
+const PHONE_KINDS = new Set(['hello', 'ping', 'punch', 'slash', 'boom', 'stack']);
+const HIT_SKILLS = new Set(['punch', 'slash', 'boom', 'mold']);
+
+let httpsReady = false;
+
+function handleRequest(req, res) {
+  return serve(req, res).catch(() => {
+    try {
+      res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('500 server error');
+    } catch {
+      /* 已断开 */
+    }
+  });
+}
+
+async function serve(req, res) {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.pathname.startsWith('/api/')) {
+      await handleApi(req, res, url);
+      return;
+    }
+    let rel = decodeURIComponent(url.pathname);
+    if (rel.endsWith('/')) rel += 'index.html';
+    const file = normalize(join(root, rel));
+    if (file !== root && !file.startsWith(root + sep)) {
+      res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('403 forbidden');
+      return;
+    }
+    const info = await stat(file);
+    const target = info.isDirectory() ? join(file, 'index.html') : file;
+    const body = await readFile(target);
+    res.writeHead(200, {
+      'content-type': MIME[extname(target).toLowerCase()] || 'application/octet-stream',
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+    });
+    res.end(body);
+  } catch {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('404 not found');
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * HTTPS：手机体感需要 secure context（Chrome 在 http 下不派发 devicemotion）。
+ * 证书自动生成：优先调用 PATH 或 Git for Windows 自带的 openssl，
+ * 生成 certs/dev-key.pem + certs/dev-cert.pem（SAN 含当前局域网 IPv4）。
+ * 生成失败不影响 http 服务，只是手机体感需要用户自备证书。
+ * ------------------------------------------------------------------ */
+function lanIps() {
+  return Object.values(networkInterfaces())
+    .flat()
+    .filter((info) => info && info.family === 'IPv4' && !info.internal)
+    .map((info) => info.address);
+}
+
+function findOpenssl() {
+  const candidates = [
+    process.env.OPENSSL_BIN,
+    'openssl',
+    'C:/Program Files/Git/usr/bin/openssl.exe',
+    'C:/Program Files/Git/bin/openssl.exe',
+    'C:/Program Files (x86)/Git/usr/bin/openssl.exe',
+    'D:/tools/git/usr/bin/openssl.exe',
+    'D:/Program Files/Git/usr/bin/openssl.exe',
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    try {
+      execFileSync(bin, ['version'], { stdio: 'pipe', timeout: 8000 });
+      return bin;
+    } catch {
+      /* 试下一个 */
+    }
+  }
+  return null;
+}
+
+function ensureCerts() {
+  const dir = join(root, 'certs');
+  const keyPath = join(dir, 'dev-key.pem');
+  const certPath = join(dir, 'dev-cert.pem');
+  if (existsSync(keyPath) && existsSync(certPath)) {
+    return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
+  }
+
+  const openssl = findOpenssl();
+  if (!openssl) {
+    console.warn('[kryptonite] 未找到 openssl：HTTPS 未启动。可把自签证书放到 certs/dev-key.pem & certs/dev-cert.pem 后重启。');
+    return null;
+  }
+
+  const ips = [...new Set(['127.0.0.1', ...lanIps()])];
+  const san = [...ips.map((ip) => `IP:${ip}`), 'DNS:localhost'].join(',');
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch {
+    /* 目录已存在 */
+  }
+  try {
+    execFileSync(
+      openssl,
+      [
+        'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+        '-keyout', keyPath,
+        '-out', certPath,
+        '-days', '3650',
+        '-subj', '/CN=kryptonite-dev',
+        '-addext', `subjectAltName=${san}`,
+      ],
+      { stdio: 'pipe', timeout: 30000 },
+    );
+    console.log(`[kryptonite] 已生成自签证书 → certs/dev-cert.pem（SAN: ${san}）`);
+    return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
+  } catch (err) {
+    console.warn('[kryptonite] 自签证书生成失败：', err && err.message);
+    return null;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * 手机手柄链路（零依赖）：SSE 下行 + JSON POST 上行
+ *   GET  /api/events?role=desktop|phone&id=...   SSE 订阅
+ *   POST /api/phone   { phoneId, action }        手机动作 → 桌面
+ *   POST /api/hit     { phoneId, skill, power }  技能命中 → 手机
+ *   GET  /api/status                             连接概况（调试用）
+ *   GET  /api/net                                局域网 IPv4 + HTTPS 端口（二维码用）
+ * ------------------------------------------------------------------ */
+
+function sseSend(client, payload) {
+  try {
+    client.res.write(`data: ${JSON.stringify(payload)}\n\n`);
+  } catch {
+    /* 断开后由 close 事件清理 */
+  }
+}
+
+function broadcast(role, payload, id) {
+  for (const client of sseClients) {
+    if (client.role !== role) continue;
+    if (id && client.id !== id) continue;
+    sseSend(client, payload);
+  }
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'access-control-allow-origin': '*',
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJson(req) {
+  return new Promise((resolveJson, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new Error('body too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolveJson(text ? JSON.parse(text) : {});
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function handleApi(req, res, url) {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'content-type',
+    });
+    res.end();
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/events') {
+    const role = url.searchParams.get('role') === 'phone' ? 'phone' : 'desktop';
+    const id = (url.searchParams.get('id') || 'anon').slice(0, 64);
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'access-control-allow-origin': '*',
+      'x-accel-buffering': 'no',
+    });
+    res.write('retry: 2000\n\n');
+    const client = { res, role, id };
+    sseClients.add(client);
+    sseSend(client, { type: 'hello', role, id, at: Date.now() });
+    if (role === 'phone') {
+      broadcast('desktop', { type: 'phone-status', phoneId: id, online: true, at: Date.now() });
+    }
+    const beat = setInterval(() => {
+      try {
+        res.write(': beat\n\n');
+      } catch {
+        /* ignore */
+      }
+    }, 15000);
+    req.on('close', () => {
+      clearInterval(beat);
+      sseClients.delete(client);
+      const stillOpen = [...sseClients].some((c) => c.role === 'phone' && c.id === id);
+      if (role === 'phone' && !stillOpen) {
+        broadcast('desktop', { type: 'phone-status', phoneId: id, online: false, at: Date.now() });
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/status') {
+    sendJson(res, 200, {
+      ok: true,
+      now: Date.now(),
+      http: true,
+      https: httpsReady,
+      httpsPort,
+      desktop: [...sseClients].filter((c) => c.role === 'desktop').map((c) => c.id),
+      phone: [...sseClients].filter((c) => c.role === 'phone').map((c) => c.id),
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/net') {
+    const ips = Object.values(networkInterfaces())
+      .flat()
+      .filter((info) => info && info.family === 'IPv4' && !info.internal)
+      .map((info) => info.address);
+    const preferred =
+      ips.find((ip) => ip.startsWith('192.168.')) ||
+      ips.find((ip) => ip.startsWith('10.')) ||
+      ips[0] ||
+      '127.0.0.1';
+    sendJson(res, 200, { ok: true, ips, preferred, https: httpsReady, httpsPort });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/phone') {
+    let body;
+    try {
+      body = await readJson(req);
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'bad json' });
+      return;
+    }
+    const phoneId = String(body.phoneId || '').slice(0, 64);
+    const action = body.action && typeof body.action === 'object' ? body.action : {};
+    const kind = String(action.kind || '');
+    if (!phoneId || !PHONE_KINDS.has(kind)) {
+      sendJson(res, 400, { ok: false, error: 'phoneId and valid kind required' });
+      return;
+    }
+    const power = Math.min(1, Math.max(0, Number(action.power) || 1));
+    const at = Number(action.at) || 0;
+    broadcast('desktop', { type: 'phone', phoneId, action: { kind, power, at }, at: Date.now() });
+    if (kind === 'hello') {
+      broadcast('desktop', {
+        type: 'phone-status',
+        phoneId,
+        online: true,
+        label: String(action.label || '').slice(0, 40),
+        at: Date.now(),
+      });
+    }
+    sendJson(res, 200, { ok: true, t: Date.now() });
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/hit') {
+    let body;
+    try {
+      body = await readJson(req);
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'bad json' });
+      return;
+    }
+    const phoneId = String(body.phoneId || '').slice(0, 64);
+    const skill = String(body.skill || '');
+    if (!HIT_SKILLS.has(skill)) {
+      sendJson(res, 400, { ok: false, error: 'bad skill' });
+      return;
+    }
+    const power = Math.min(1, Math.max(0, Number(body.power) || 1));
+    const payload = { type: 'hit', phoneId, skill, power, at: Date.now() };
+    let delivered = 0;
+    for (const client of sseClients) {
+      if (client.role !== 'phone') continue;
+      if (phoneId && client.id !== phoneId) continue;
+      sseSend(client, payload);
+      delivered += 1;
+    }
+    sendJson(res, 200, { ok: true, delivered });
+    return;
+  }
+
+  sendJson(res, 404, { ok: false, error: 'unknown api' });
+}
+
+/* ------------------------------------------------------------------ *
+ * 启动
+ * ------------------------------------------------------------------ */
+createServer(handleRequest).listen(port, '0.0.0.0', () => {
+  console.log(`[kryptonite] http  → http://localhost:${port}  (PC 页面；root: ${root})`);
+});
+
+const tls = ensureCerts();
+if (tls) {
+  const httpsServer = createHttpsServer(tls, handleRequest);
+  httpsServer.on('error', (err) => {
+    httpsReady = false;
+    console.warn('[kryptonite] HTTPS 启动失败：', err && err.message);
+  });
+  httpsServer.listen(httpsPort, '0.0.0.0', () => {
+    httpsReady = true;
+    console.log(`[kryptonite] https → https://<局域网 IP>:${httpsPort}/phone.html  (手机体感；自签证书需手动信任)`);
+  });
+}

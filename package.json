@@ -5,7 +5,8 @@
   "description": "捏捏星球 — 非牛顿流体星球解压沙盒",
   "type": "module",
   "scripts": {
-    "dev": "python -m http.server 5173",
-    "serve": "npx serve ."
+    "dev": "node server.mjs",
+    "serve": "node server.mjs",
+    "bench": "node tools/bench-cdp.mjs"
   }
 }

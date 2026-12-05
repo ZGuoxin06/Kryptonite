@@ -3,3 +3,9 @@ dist
 .DS_Store
 *.local
 .vite
+
+# 本地自签证书（含私钥，server.mjs 会自动生成）
+certs/
+
+# 汇报材料处理过程中的临时文件与登录凭据
+docs/.ppt-work/

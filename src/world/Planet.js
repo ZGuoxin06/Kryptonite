@@ -1,10 +1,42 @@
 import * as THREE from 'three';
-import { MAX_HEIGHT, MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS } from '../core/config.js';
+import { MAX_HEIGHT, MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SHEAR } from '../core/config.js';
+import { buildChunk, chunkBlockSize, normalAt } from './chunkMath.js';
+import { createClayTexture } from './clayMaterial.js';
 
 /**
- * 星球：低模球体 + 球面高度场。
- * 堆叠与破坏只改高度场，再重建顶点位置与法线。
+ * 星球：低模球体 + 球面高度场 + 12° chunk 增量重建。
+ *
+ * 与 docs/game-spec.html 对齐：
+ *  - chunk.angle = 12°（30 经度 × 15 纬度 = 450 个 chunk）
+ *  - 单 chunk 重建预算 3ms，每帧最多重建 2 个（平均帧率 < 45fps 时降为 1 个/帧）
+ *  - 顶点位置与法线全部由高度场推导；形变只标脏受影响 chunk，
+ *    按行做 bufferSubData 增量上传（three r170 的 addUpdateRange）
+ *  - 法线由同一高度场与共享邻域推导，chunk 边缘与经度接缝两侧完全一致，无可见接缝
+ *
+ * POC-1.5：单 chunk 的顶点/法线计算迁到 Web Worker（src/world/planet-rebuild.worker.js），
+ * 主线程只负责把回传的数据块写入 BufferAttribute 并声明增量上传。
+ * 不能建 Worker、Worker 报错或超时挂起时自动降级为主线程重建（行为与结果一致）。
  */
+export const CHUNK_ANGLE_DEG = 12;
+const CHUNK_X = Math.round(360 / CHUNK_ANGLE_DEG); // 30
+const CHUNK_Y = Math.round(180 / CHUNK_ANGLE_DEG); // 15
+const COLS = SEGMENTS + 1;
+const ROWS = RINGS + 1;
+const COLS_PER_CHUNK = SEGMENTS / CHUNK_X; // 6
+const ROWS_PER_CHUNK = RINGS / CHUNK_Y; // 8
+
+export const REBUILD_BUDGET_MS = 3;
+export const MAX_CHUNKS_PER_FRAME = 2;
+
+// Worker 派发任务后超过该时长未回传，视为挂起，降级主线程（正常计算 <1ms）
+const WORKER_TIMEOUT_MS = 2500;
+
+const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
+
+// 复用临时向量，避免每次形变时分配
+const _dir = new THREE.Vector3();
+const _zAxis = new THREE.Vector3(0, 0, 1);
+
 export class Planet {
   constructor() {
     this.group = new THREE.Group();
@@ -14,6 +46,26 @@ export class Planet {
     this.count = pos.count;
     this.heights = new Float32Array(this.count);
     this.dirs = new Float32Array(this.count * 3);
+    this.rowTheta = new Float32Array(ROWS);
+    this.vertexChunk = new Uint16Array(this.count);
+    this.chunkCenter = new Float32Array(CHUNK_X * CHUNK_Y * 3);
+
+    // 主线程与 Worker 共用的几何参数
+    this.P = {
+      SEGMENTS,
+      RINGS,
+      COLS,
+      ROWS,
+      RADIUS: PLANET_RADIUS,
+      CHUNK_X,
+      CHUNK_Y,
+      COLS_PER_CHUNK,
+      ROWS_PER_CHUNK,
+    };
+
+    if (!Number.isInteger(COLS_PER_CHUNK) || !Number.isInteger(ROWS_PER_CHUNK)) {
+      console.warn('[planet] SEGMENTS/RINGS 与 12° chunk 网格不对齐：', SEGMENTS, RINGS);
+    }
 
     const v = new THREE.Vector3();
     for (let i = 0; i < this.count; i++) {
@@ -21,16 +73,57 @@ export class Planet {
       this.dirs[i * 3] = v.x;
       this.dirs[i * 3 + 1] = v.y;
       this.dirs[i * 3 + 2] = v.z;
+      const row = (i / COLS) | 0;
+      const col = i - row * COLS;
+      const cy = Math.min(CHUNK_Y - 1, Math.floor(row / ROWS_PER_CHUNK));
+      const cx = Math.min(CHUNK_X - 1, Math.floor(col / COLS_PER_CHUNK));
+      this.vertexChunk[i] = cy * CHUNK_X + cx;
     }
 
-    const material = new THREE.MeshPhysicalMaterial({
-      map: createEarthTexture(),
-      roughness: 0.3,
+    // 每行极角（纬度方向裁剪用）
+    for (let row = 0; row < ROWS; row++) {
+      const probe = row * COLS + Math.min(1, SEGMENTS);
+      v.fromBufferAttribute(pos, probe).normalize();
+      this.rowTheta[row] = Math.acos(clamp(v.y, -1, 1));
+    }
+
+    // 每个 chunk 的中心方向（低帧率时按可见性优先重建）
+    for (let cy = 0; cy < CHUNK_Y; cy++) {
+      for (let cx = 0; cx < CHUNK_X; cx++) {
+        const row = Math.min(ROWS - 1, Math.round(cy * ROWS_PER_CHUNK + ROWS_PER_CHUNK / 2));
+        const col = Math.min(COLS - 1, Math.round(cx * COLS_PER_CHUNK + COLS_PER_CHUNK / 2));
+        const i = row * COLS + col;
+        const id = cy * CHUNK_X + cx;
+        this.chunkCenter[id * 3] = this.dirs[i * 3];
+        this.chunkCenter[id * 3 + 1] = this.dirs[i * 3 + 1];
+        this.chunkCenter[id * 3 + 2] = this.dirs[i * 3 + 2];
+      }
+    }
+
+    // 粘土球不是完美球：低频起伏作为基底高度（reset 时恢复），手团出来的质感
+    this.baseHeights = new Float32Array(this.count);
+    for (let i = 0; i < this.count; i++) {
+      const x = this.dirs[i * 3];
+      const y = this.dirs[i * 3 + 1];
+      const z = this.dirs[i * 3 + 2];
+      const n =
+        Math.sin(x * 6.1) * Math.sin(y * 5.3) * Math.sin(z * 6.7) * 0.034 +
+        Math.sin(x * 2.3 + z * 1.7) * 0.02 +
+        Math.sin(y * 3.1 + x * 1.3) * 0.013;
+      const hh = clamp(n, MIN_HEIGHT, MAX_HEIGHT * 0.55);
+      this.baseHeights[i] = hh;
+      this.heights[i] = hh;
+    }
+
+    // 粘土材质：哑光陶土，程序化贴图 + 凹凸，不加载外部纹理
+    const clayMap = createClayTexture();
+    const material = new THREE.MeshStandardMaterial({
+      map: clayMap,
+      bumpMap: clayMap,
+      bumpScale: 0.3,
+      roughness: 0.93,
       metalness: 0,
-      clearcoat: 0.75,
-      clearcoatRoughness: 0.22,
-      sheen: 0.4,
-      sheenColor: new THREE.Color('#bfe9ff'),
+      dithering: true,
     });
 
     this.mesh = new THREE.Mesh(this.geometry, material);
@@ -39,9 +132,9 @@ export class Planet {
     const halo = new THREE.Mesh(
       new THREE.SphereGeometry(PLANET_RADIUS * 1.035, 48, 32),
       new THREE.MeshBasicMaterial({
-        color: '#7fd0ff',
+        color: '#ffcf9e',
         transparent: true,
-        opacity: 0.07,
+        opacity: 0.05,
         side: THREE.BackSide,
         depthWrite: false,
       }),
@@ -50,41 +143,450 @@ export class Planet {
     this.squash = 0;
     this.squashVel = 0;
 
-    this.group.add(this.mesh, halo);
+    // POC-2 打击泛白：单片白色加色圆片，贴在最近顶点上方；立即可见，life 秒内衰减归零
+    this.flash = {
+      mesh: new THREE.Mesh(
+        new THREE.CircleGeometry(0.055, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      ),
+      t: 0,
+      life: SHEAR.flashDecay,
+      strength: 0,
+      opacity: 0,
+    };
+    this.flash.mesh.visible = false;
+    this.flash.mesh.renderOrder = 4;
+
+    this.dirty = new Set();
+    this.viewDir = new THREE.Vector3(0, 0, 1);
+    this.fpsEma = 60;
+    this.stats = {
+      chunksRebuilt: 0,
+      chunkMs: [], // 单 chunk 计算耗时（Worker 内或主线程回退路径）
+      applyMs: [], // 主线程把结果块写入 BufferAttribute 的耗时
+      overBudget: 0,
+      uploadSegments: 0,
+      clickLatencyMs: [],
+      degradedFrames: 0,
+      workerFallbacks: 0,
+    };
+    this._latency = null;
+
+    // Worker 结果缓冲的暂存（主线程侧）
+    this._scratchPos = new Float32Array(chunkBlockSize(this.P));
+    this._scratchNor = new Float32Array(chunkBlockSize(this.P));
+    this._norm3 = new Float64Array(3);
+    this._worker = null;
+    this._workerMode = 'main'; // 'worker' | 'main'
+    this._inflight = new Map(); // chunkId -> 派发时间
+    this._ready = []; // { id, pos, nor } 已算出、待应用
+
+    this.group.add(this.mesh, halo, this.flash.mesh);
+    this.rebuildAll(); // 初始全量构建（一次性，主线程）
+    this._initWorker(); // 之后的增量重建走 Worker（不可用则保持主线程模式）
   }
 
-  /** 在 dir 方向堆 / 挖一块粘土。amount 为负即挖走。 */
+  /** 当前重建路径：'worker' | 'main'（基准页会读） */
+  get rebuildMode() {
+    return this._workerMode;
+  }
+
+  /** 尚未完成的 chunk 总数（dirty + 在途 + 待应用），用于基准页确认全部结算 */
+  pendingCount() {
+    return this.dirty.size + this._inflight.size + this._ready.length;
+  }
+
+  /** 尝试启动重建 Worker；任何失败都静默留在主线程模式 */
+  _initWorker() {
+    try {
+      const params = new URLSearchParams(location.search);
+      if (params.has('noworker')) return; // 手动回退开关（对照验证用）
+    } catch {
+      return; // 非浏览器环境：直接主线程
+    }
+    let worker;
+    try {
+      worker = new Worker(new URL('./planet-rebuild.worker.js', import.meta.url), { type: 'module' });
+    } catch (err) {
+      console.warn('[planet] Worker 不可用，回退主线程重建：', err);
+      return;
+    }
+    worker.onmessage = (ev) => this._onWorkerMessage(ev.data);
+    worker.onerror = (ev) => {
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      this._disableWorker('worker error');
+    };
+    worker.onmessageerror = () => this._disableWorker('message decode error');
+    const dirs = this.dirs.slice(); // 一次性拷贝；之后只同步高度增量
+    worker.postMessage({ type: 'init', P: this.P, dirs }, [dirs.buffer]);
+    this._worker = worker;
+    this._workerMode = 'worker';
+  }
+
+  _onWorkerMessage(m) {
+    if (!m) return;
+    if (m.type === 'built') {
+      if (!this._inflight.has(m.id)) {
+        // 迟到/作废的结果（例如 reset 之后）：只回收缓冲
+        this._recyclePayload(m.pos, m.nor);
+        return;
+      }
+      this._inflight.delete(m.id);
+      const st = this.stats;
+      st.chunksRebuilt++;
+      if (st.chunkMs.length < 6000) st.chunkMs.push(m.ms);
+      if (m.ms > REBUILD_BUDGET_MS) st.overBudget++;
+      this._ready.push({ id: m.id, pos: m.pos, nor: m.nor });
+    } else if (m.type === 'error') {
+      this._disableWorker('worker rebuild error: ' + m.message);
+    }
+  }
+
+  /** Worker 故障：切回主线程重建，把在途/待应用的 chunk 全部重新标脏，保证不丢更新 */
+  _disableWorker(reason) {
+    if (this._workerMode !== 'worker') return;
+    this.stats.workerFallbacks++;
+    console.warn('[planet] Worker 停用，回退主线程重建：' + reason);
+    const w = this._worker;
+    this._worker = null;
+    this._workerMode = 'main';
+    for (const id of this._inflight.keys()) this.dirty.add(id);
+    for (let k = 0; k < this._ready.length; k++) this.dirty.add(this._ready[k].id);
+    this._inflight.clear();
+    this._ready.length = 0;
+    if (w) {
+      try {
+        w.terminate();
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }
+
+  /** 把用完的结果缓冲还给 Worker 复用，避免每帧新分配 */
+  _recyclePayload(pos, nor) {
+    const w = this._worker;
+    if (!w || !pos || !nor) return;
+    try {
+      w.postMessage({ type: 'recycle', pos: pos.buffer, nor: nor.buffer }, [pos.buffer, nor.buffer]);
+    } catch {
+      /* Worker 已不可用：交给 GC */
+    }
+  }
+
+  /**
+   * 在 dir 方向堆 / 挖一块粘土。amount 为负即挖走。
+   * 只遍历纬度窗口内的候选顶点；dot 预筛后再算角度，形变后仅标记脏 chunk。
+   */
   deform(dir, angle, amount) {
-    const d = dir.clone().normalize();
+    const t0 = performance.now();
+    const d = _dir.copy(dir).normalize();
+    const reach = angle * 2.8;
+    const thetaP = Math.acos(clamp(d.y, -1, 1));
+    const cosReach = Math.cos(reach);
+
     const h = this.heights;
     const dirs = this.dirs;
-    const reach = angle * 2.8;
+    const touched = new Set();
+    const changedIdx = [];
+    const changedVals = [];
+    let bestDot = -2;
+    let bestI = -1;
 
-    for (let i = 0; i < this.count; i++) {
-      const dot = d.x * dirs[i * 3] + d.y * dirs[i * 3 + 1] + d.z * dirs[i * 3 + 2];
-      const ang = Math.acos(Math.min(1, Math.max(-1, dot)));
-      if (ang > reach) continue;
-      const t = ang / reach;
-      const falloff = Math.cos(t * Math.PI * 0.5) ** 2;
-      let next = h[i] + amount * falloff;
-      if (next > MAX_HEIGHT) next = MAX_HEIGHT;
-      if (next < MIN_HEIGHT) next = MIN_HEIGHT;
-      h[i] = next;
+    for (let row = 0; row < ROWS; row++) {
+      // 纬度先行裁剪：角距 ≥ |Δθ|，跳过窗口外的行是安全的
+      if (Math.abs(this.rowTheta[row] - thetaP) > reach) continue;
+      const base = row * COLS;
+      for (let col = 0; col < COLS; col++) {
+        const i = base + col;
+        const dot = d.x * dirs[i * 3] + d.y * dirs[i * 3 + 1] + d.z * dirs[i * 3 + 2];
+        if (dot < cosReach) continue;
+        const ang = Math.acos(clamp(dot, -1, 1));
+        const t = ang / reach;
+        const falloff = Math.cos(t * Math.PI * 0.5) ** 2;
+        const next = clamp(h[i] + amount * falloff, MIN_HEIGHT, MAX_HEIGHT);
+        if (next === h[i]) continue;
+        h[i] = next;
+        changedIdx.push(i);
+        changedVals.push(next);
+        if (dot > bestDot) {
+          bestDot = dot;
+          bestI = i;
+        }
+        this._touchChunk(this.vertexChunk[i], touched);
+        // 该顶点的法线被上下左右四个邻居读取；高度变了，邻居所在 chunk 的法线也要重建
+        this._markNeighborChunks(row, col, touched);
+      }
     }
-    this.refresh(false);
+
+    // 高度增量同步给 Worker（消息有序：先于后续 rebuild 派发到达）
+    if (changedIdx.length > 0 && this._workerMode === 'worker' && this._worker) {
+      try {
+        const idx = new Int32Array(changedIdx);
+        const vals = new Float32Array(changedVals);
+        this._worker.postMessage({ type: 'heights', idx, vals }, [idx.buffer, vals.buffer]);
+      } catch {
+        this._disableWorker('postMessage failed');
+      }
+    }
+
+    if (touched.size > 0) {
+      if (this._latency) this._finishLatency(); // 上一笔还没重建完就来了新点击，先结账
+      // 点击手感只看“点击点所在 chunk”何时重建完成（其余波及的 chunk 由调度器随后补完，
+      // 极点附近一次点击可能波及几十个 chunk，若按“全部完成”计会算进不可见的背面排队时间）
+      this._latency = { t0, remaining: new Set([this.vertexChunk[bestI]]) };
+    }
   }
 
-  refresh(recomputeNormals = true) {
+  /** 主线程就地重建单个 chunk（Worker 不可用 / 降级路径；不对外暴露） */
+  _rebuildLocal(chunkId) {
+    const t0 = performance.now();
+    buildChunk(this.dirs, this.heights, this.P, chunkId, this._scratchPos, this._scratchNor);
+    const ms = performance.now() - t0;
+    const st = this.stats;
+    st.chunksRebuilt++;
+    if (st.chunkMs.length < 6000) st.chunkMs.push(ms);
+    if (ms > REBUILD_BUDGET_MS) st.overBudget++;
+    this._applyChunk(chunkId, this._scratchPos, this._scratchNor);
+  }
+
+  /** 把某个 chunk 的位置/法线块写进 BufferAttribute，并按行声明增量上传 */
+  _applyChunk(chunkId, posArr, norArr) {
+    const t0 = performance.now();
     const pos = this.geometry.attributes.position;
-    const arr = pos.array;
-    for (let i = 0; i < this.count; i++) {
-      const r = PLANET_RADIUS + this.heights[i];
-      arr[i * 3] = this.dirs[i * 3] * r;
-      arr[i * 3 + 1] = this.dirs[i * 3 + 1] * r;
-      arr[i * 3 + 2] = this.dirs[i * 3 + 2] * r;
+    const nor = this.geometry.attributes.normal;
+    const pa = pos.array;
+    const na = nor.array;
+    const iy = (chunkId / CHUNK_X) | 0;
+    const ix = chunkId - iy * CHUNK_X;
+    const r0 = iy * ROWS_PER_CHUNK;
+    const c0 = ix * COLS_PER_CHUNK;
+    const rowFloats = (COLS_PER_CHUNK + 1) * 3;
+    let src = 0;
+    for (let row = r0; row <= r0 + ROWS_PER_CHUNK; row++) {
+      const dst = (row * COLS + c0) * 3;
+      for (let k = 0; k < rowFloats; k++) {
+        pa[dst + k] = posArr[src + k];
+        na[dst + k] = norArr[src + k];
+      }
+      pos.addUpdateRange(dst, rowFloats);
+      nor.addUpdateRange(dst, rowFloats);
+      src += rowFloats;
     }
     pos.needsUpdate = true;
-    if (recomputeNormals) this.geometry.computeVertexNormals();
+    nor.needsUpdate = true;
+
+    const ms = performance.now() - t0;
+    const st = this.stats;
+    if (st.applyMs.length < 6000) st.applyMs.push(ms);
+    st.uploadSegments += (ROWS_PER_CHUNK + 1) * 2;
+
+    const latency = this._latency;
+    // 该 chunk 若又因新点击变脏，这次应用的是旧高度，不能算“点击已可见”
+    if (latency && !this.dirty.has(chunkId) && latency.remaining.delete(chunkId) && latency.remaining.size === 0) {
+      this._finishLatency();
+    }
+  }
+
+  /** 全量重建（初始化 / 重置用） */
+  rebuildAll() {
+    const pos = this.geometry.attributes.position;
+    const nor = this.geometry.attributes.normal;
+    const pa = pos.array;
+    const na = nor.array;
+    const out = this._norm3;
+    for (let row = 0; row < ROWS; row++) {
+      for (let col = 0; col < COLS; col++) {
+        const i = row * COLS + col;
+        const r = PLANET_RADIUS + this.heights[i];
+        pa[i * 3] = this.dirs[i * 3] * r;
+        pa[i * 3 + 1] = this.dirs[i * 3 + 1] * r;
+        pa[i * 3 + 2] = this.dirs[i * 3 + 2] * r;
+        normalAt(this.dirs, this.heights, this.P, row, col, out, 0);
+        na[i * 3] = out[0];
+        na[i * 3 + 1] = out[1];
+        na[i * 3 + 2] = out[2];
+      }
+    }
+    pos.clearUpdateRanges();
+    nor.clearUpdateRanges();
+    pos.needsUpdate = true;
+    nor.needsUpdate = true;
+  }
+
+  /** 开发期自检：经度接缝两侧位置/法线是否一致（基准页会调用） */
+  checkSeams() {
+    const pos = this.geometry.attributes.position.array;
+    const nor = this.geometry.attributes.normal.array;
+    let maxPosDelta = 0;
+    let minNormalDot = 1;
+    let maxNormalComponentDelta = 0;
+    for (let row = 1; row < RINGS; row++) {
+      const i0 = row * COLS;
+      const i1 = row * COLS + SEGMENTS;
+      const dx = pos[i0 * 3] - pos[i1 * 3];
+      const dy = pos[i0 * 3 + 1] - pos[i1 * 3 + 1];
+      const dz = pos[i0 * 3 + 2] - pos[i1 * 3 + 2];
+      const dp = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (dp > maxPosDelta) maxPosDelta = dp;
+      const dot =
+        nor[i0 * 3] * nor[i1 * 3] +
+        nor[i0 * 3 + 1] * nor[i1 * 3 + 1] +
+        nor[i0 * 3 + 2] * nor[i1 * 3 + 2];
+      if (dot < minNormalDot) minNormalDot = dot;
+      for (let k = 0; k < 3; k++) {
+        const nd = Math.abs(nor[i0 * 3 + k] - nor[i1 * 3 + k]);
+        if (nd > maxNormalComponentDelta) maxNormalComponentDelta = nd;
+      }
+    }
+    // minNormalDot 略小于 1 属于 Float32 存储的量化误差（单位向量存为 f32 后长度≈1±6e-8）；
+    // maxNormalComponentDelta === 0 表示接缝两侧法线逐位一致，不存在陈旧法线。
+    return { maxPosDelta, minNormalDot, maxNormalComponentDelta };
+  }
+
+  _touchChunk(id, touched) {
+    this.dirty.add(id);
+    touched.add(id);
+  }
+
+  /** 顶点高度变化后，把上/下/左/右邻居所在的 chunk 一并标脏（它们的法线依赖该顶点） */
+  _markNeighborChunks(row, col, touched) {
+    const cR = col === SEGMENTS ? 1 : col + 1;
+    const cL = col === 0 ? SEGMENTS - 1 : col - 1;
+    const rU = row === 0 ? 1 : row - 1;
+    const rD = row === RINGS ? RINGS - 1 : row + 1;
+    this._touchChunk(this.vertexChunk[rU * COLS + col], touched);
+    this._touchChunk(this.vertexChunk[rD * COLS + col], touched);
+    this._touchChunk(this.vertexChunk[row * COLS + cL], touched);
+    this._touchChunk(this.vertexChunk[row * COLS + cR], touched);
+
+    // 经度接缝两侧是重复顶点：(row,0) 与 (row,SEGMENTS) 的法线都取 (row,1)/(row,SEGMENTS-1) 的高度。
+    // 这些重复顶点在网格里不是相邻元素、分属首尾两个 chunk，所以改到紧贴接缝的列时要跨缝补脏。
+    if (col === 1) this._touchChunk(this.vertexChunk[row * COLS + SEGMENTS], touched);
+    if (col === SEGMENTS - 1) this._touchChunk(this.vertexChunk[row * COLS], touched);
+  }
+
+  _finishLatency() {
+    if (!this._latency) return;
+    const ms = performance.now() - this._latency.t0;
+    if (this.stats.clickLatencyMs.length < 2000) this.stats.clickLatencyMs.push(ms);
+    this._latency = null;
+  }
+
+  /** 挑选下一个要派发的 chunk：点击命中的插队；低帧率时优先朝向相机的 */
+  _pickChunk(degraded) {
+    const inflight = this._inflight;
+    const lat = this._latency;
+    if (lat && lat.remaining.size > 0) {
+      for (const id of lat.remaining) {
+        if (this.dirty.has(id) && !inflight.has(id)) return id;
+      }
+    }
+    if (!degraded) {
+      for (const id of this.dirty) {
+        if (!inflight.has(id)) return id;
+      }
+      return -1;
+    }
+    let best = -Infinity;
+    let bestId = -1;
+    const vx = this.viewDir.x;
+    const vy = this.viewDir.y;
+    const vz = this.viewDir.z;
+    for (const id of this.dirty) {
+      if (inflight.has(id)) continue;
+      const d = this.chunkCenter[id * 3] * vx + this.chunkCenter[id * 3 + 1] * vy + this.chunkCenter[id * 3 + 2] * vz;
+      if (d > best) {
+        best = d;
+        bestId = id;
+      }
+    }
+    return bestId;
+  }
+
+  /** Worker 派发超时看门狗：挂起即降级，避免脏队列卡死 */
+  _watchdog() {
+    if (this._inflight.size === 0) return;
+    const now = performance.now();
+    for (const t of this._inflight.values()) {
+      if (now - t > WORKER_TIMEOUT_MS) {
+        this._disableWorker('timeout');
+        return;
+      }
+    }
+  }
+
+  /** Worker 模式调度：每帧应用 ≤N 个已完成结果、派发 ≤N 个新任务（N=2，降级 1） */
+  _pumpWorker(maxPerFrame, degraded) {
+    const w = this._worker;
+    if (!w) return;
+
+    // 1) 应用已完成结果（主线程只做缓冲写入 + 增量上传）
+    let applied = 0;
+    while (applied < maxPerFrame && this._ready.length > 0) {
+      const r = this._ready.shift();
+      if (this.dirty.has(r.id)) {
+        // 该 chunk 已有更新高度待重算，旧结果直接丢弃（新结果会覆盖）
+        this._recyclePayload(r.pos, r.nor);
+        continue;
+      }
+      this._applyChunk(r.id, r.pos, r.nor);
+      this._recyclePayload(r.pos, r.nor);
+      applied++;
+    }
+
+    // 2) 派发新任务：在途最多 2 个，保持“每帧 ≤2 chunk”的吞吐语义
+    let dispatched = 0;
+    while (dispatched < maxPerFrame && this._inflight.size < MAX_CHUNKS_PER_FRAME && this.dirty.size > 0) {
+      const id = this._pickChunk(degraded);
+      if (id < 0) break;
+      this.dirty.delete(id);
+      this._inflight.set(id, performance.now());
+      try {
+        w.postMessage({ type: 'rebuild', id });
+      } catch {
+        this._disableWorker('postMessage failed');
+        break;
+      }
+      dispatched++;
+    }
+  }
+
+  /**
+   * POC-2 打击泛白：在 dir（星球本地）放一片贴面白色圆片。
+   * 调用即把 opacity 置为 strength（当帧可见），update 中按 life 线性衰减到 0。
+   */
+  flashAt(dir, strength) {
+    const d = _dir.copy(dir).normalize();
+    const dirs = this.dirs;
+    const h = this.heights;
+    let bestDot = -2;
+    let bestH = 0;
+    for (let i = 0; i < this.count; i++) {
+      const dot = d.x * dirs[i * 3] + d.y * dirs[i * 3 + 1] + d.z * dirs[i * 3 + 2];
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestH = h[i];
+      }
+    }
+
+    const f = this.flash;
+    f.t = 0;
+    f.strength = clamp(strength, 0, 1);
+    f.opacity = f.strength;
+    f.mesh.material.opacity = f.opacity;
+    f.mesh.visible = true;
+    f.mesh.position.copy(d).multiplyScalar(PLANET_RADIUS + bestH + 0.006);
+    f.mesh.quaternion.setFromUnitVectors(_zAxis, d);
+    f.mesh.scale.setScalar(0.9 + f.strength * 0.5);
   }
 
   /** Q 弹：受击压扁回弹 */
@@ -93,79 +595,70 @@ export class Planet {
   }
 
   update(dt) {
+    // POC-2 泛白衰减：即使没有 chunk 待重建也要逐帧推进
+    const f = this.flash;
+    if (f.mesh.visible) {
+      f.t += dt;
+      const k = f.t / f.life;
+      f.opacity = k >= 1 ? 0 : f.strength * (1 - k);
+      f.mesh.material.opacity = f.opacity;
+      if (f.opacity <= 0) f.mesh.visible = false;
+    }
+
     this.squashVel += -this.squash * 120 * dt;
     this.squashVel *= Math.exp(-7 * dt);
     this.squash += this.squashVel * dt;
 
-    const s = Math.max(-0.25, Math.min(0.25, this.squash));
+    const s = clamp(this.squash, -0.25, 0.25);
     this.mesh.scale.set(1 - s * 0.5, 1 + s, 1 - s * 0.5);
+
+    if (dt > 0.0005) {
+      const inst = Math.min(1 / dt, 240);
+      this.fpsEma = this.fpsEma * 0.92 + inst * 0.08;
+    }
+
+    if (this._workerMode === 'worker') {
+      this._watchdog();
+      if (this.dirty.size === 0 && this._ready.length === 0) return;
+      const degraded = this.fpsEma < 45;
+      if (degraded) this.stats.degradedFrames++;
+      this._pumpWorker(degraded ? 1 : MAX_CHUNKS_PER_FRAME, degraded);
+    } else {
+      if (this.dirty.size === 0) return;
+      const degraded = this.fpsEma < 45;
+      if (degraded) this.stats.degradedFrames++;
+      const maxPerFrame = degraded ? 1 : MAX_CHUNKS_PER_FRAME;
+      for (let n = 0; n < maxPerFrame && this.dirty.size > 0; n++) {
+        const id = this._pickChunk(degraded);
+        if (id < 0) break;
+        this.dirty.delete(id);
+        this._rebuildLocal(id);
+      }
+    }
   }
 
   reset() {
-    this.heights.fill(0);
+    this.heights.set(this.baseHeights);
+    this.dirty.clear();
+    this._latency = null;
     this.squash = 0;
     this.squashVel = 0;
     this.mesh.scale.set(1, 1, 1);
-    this.refresh(true);
-  }
-}
 
-/** 程序化地球贴图：海洋 + 大陆 + 极地，柔边，卡通质感 */
-function createEarthTexture() {
-  const w = 1024;
-  const h = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
+    const f = this.flash;
+    f.t = 0;
+    f.strength = 0;
+    f.opacity = 0;
+    f.mesh.material.opacity = 0;
+    f.mesh.visible = false;
 
-  const ocean = ctx.createLinearGradient(0, 0, 0, h);
-  ocean.addColorStop(0, '#0d2b45');
-  ocean.addColorStop(0.28, '#2a6f9f');
-  ocean.addColorStop(0.52, '#3f8fc0');
-  ocean.addColorStop(0.78, '#245c86');
-  ocean.addColorStop(1, '#0b2338');
-  ctx.fillStyle = ocean;
-  ctx.fillRect(0, 0, w, h);
-
-  // 固定种子，保证每次构建一致
-  let seed = 20261205;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) % 4294967296;
-    return seed / 4294967296;
-  };
-
-  const land = ['#5fa866', '#6fb873', '#4f9459', '#7cc07e'];
-  for (let i = 0; i < 22; i++) {
-    const cx = rnd() * w;
-    const cy = h * 0.16 + rnd() * h * 0.68;
-    const rx = 34 + rnd() * 120;
-    const ry = 22 + rnd() * 70;
-    ctx.save();
-    ctx.filter = 'blur(2px)';
-    ctx.fillStyle = land[i % land.length];
-    for (const ox of [-w, 0, w]) {
-      ctx.beginPath();
-      ctx.ellipse(cx + ox, cy, rx, ry, rnd() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
+    if (this._worker) {
+      // 全量重置高度镜像；旧高度的在途/待应用结果全部作废（迟到结果会被丢弃）
+      const copy = this.heights.slice();
+      this._worker.postMessage({ type: 'heights-full', heights: copy }, [copy.buffer]);
+      this._inflight.clear();
+      this._ready.length = 0;
     }
-    ctx.restore();
+    this.rebuildAll();
   }
-
-  const capTop = ctx.createLinearGradient(0, 0, 0, h * 0.14);
-  capTop.addColorStop(0, 'rgba(255,255,255,0.96)');
-  capTop.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = capTop;
-  ctx.fillRect(0, 0, w, h * 0.14);
-
-  const capBottom = ctx.createLinearGradient(0, h, 0, h * 0.86);
-  capBottom.addColorStop(0, 'rgba(255,255,255,0.96)');
-  capBottom.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = capBottom;
-  ctx.fillRect(0, h * 0.86, w, h * 0.14);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
 }

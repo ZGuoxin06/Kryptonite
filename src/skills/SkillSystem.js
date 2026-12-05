@@ -3,14 +3,13 @@ import { SKILLS } from '../core/config.js';
 
 /** 三种破坏技能：拳击 / 斩击 / 爆炸 */
 export class SkillSystem {
-  constructor(scene, planet, fragments, ledger, bus, craters, hooks) {
+  constructor(scene, planet, fragments, ledger, bus, craters) {
     this.scene = scene;
     this.planet = planet;
     this.fragments = fragments;
     this.ledger = ledger;
     this.bus = bus;
     this.craters = craters;
-    this.hooks = hooks;
 
     this.cooldowns = { punch: 0, slash: 0, boom: 0 };
     this.rings = [];
@@ -33,7 +32,7 @@ export class SkillSystem {
       for (let i = -4; i <= 4; i++) {
         const q = new THREE.Quaternion().setFromAxisAngle(axis, i * 0.043);
         const sd = d.clone().applyQuaternion(q).normalize();
-        const depth = cfg.depth * (1 - Math.abs(i) * 0.14);
+        const depth = cfg.depth * (1 - Math.abs(i) * 0.14) * p;
         this.planet.deform(sd, cfg.radius, -depth);
         this.craters.push({ dir: sd, radius: cfg.radius, depth });
       }
@@ -47,7 +46,7 @@ export class SkillSystem {
     this.ledger.strip(cfg.clayCost);
     this.spawnRing(d, cfg.radius * (skill === 'boom' ? 2.8 : 2.0), skill === 'boom' ? '#ffb27a' : '#bfe9ff');
 
-    this.hooks.onImpact(skill, p);
+    // 命中反馈只走 bus（Game 震屏/顿帧、MinionSystem 布偶、PhoneRemote 回推各自订阅）
     this.bus.emit('impact', { skill, dir: d, power: p });
     this.bus.emit('fragment', { count: cfg.fragments });
     return true;

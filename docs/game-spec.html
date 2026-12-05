@@ -203,7 +203,7 @@ td.num{font-family:var(--mono);font-size:12px;color:var(--ink);white-space:nowra
         <span>平台 <b>Web / 手机作体感外设</b></span>
         <span>视角 <b>球面第三人称</b></span>
         <span>单局 <b>10–30 分钟</b></span>
-        <span>状态 <b>待开发</b></span>
+        <span>状态 <b>POC-1/1.5/2 完成 · 48h 冲刺</b></span>
       </div>
     </div>
     <div class="orb">
@@ -224,8 +224,9 @@ td.num{font-family:var(--mono);font-size:12px;color:var(--ink);white-space:nowra
   <a href="#s3"><b>03</b>破坏</a>
   <a href="#s4"><b>04</b>小人</a>
   <a href="#s5"><b>05</b>界面</a>
-  <a href="#s6"><b>06</b>技术</a>
+  <a href="#s6"><b>06</b>技术·冲刺</a>
   <a href="#s7"><b>07</b>埋点与排期</a>
+  <a href="#s8"><b>08</b>商业化</a>
 </div></nav>
 
 <main class="wrap">
@@ -332,7 +333,7 @@ build(n)  → core   <span class="k">-=</span> <span class="v">n</span>  ; solid
       <tr><td>弹性</td><td>受压回弹 1.15 倍过冲，0.35s 内 2 次晃动</td></tr>
       <tr><td>流动</td><td>缓变高度场，静止时以 0.02/s 自流平</td></tr>
       <tr><td>滴挂</td><td>下缘 2–3 处下垂体，随形变实时更新</td></tr>
-      <tr><td>小人</td><td>球身 + 两点眼，比地表浅一号</td></tr>
+      <tr><td>小人</td><td>连体服式奶油白橡胶布偶：小扁椭圆头、无眼；颈托 / 肩窝 / 胯部圆滑过渡，肢体与躯干一体；哑光橡胶 + 柔和高光/次表面感；无血量、不死亡</td></tr>
     </tbody>
   </table>
 
@@ -770,60 +771,373 @@ rivers = eco ≥ <span class="v">60</span> ? 1–2 : 0 <span class="c">// 仅低
 
 <section id="s6">
   <div class="sec"><span class="no">06</span>
-    <h2>技术<span class="k">IMPLEMENTATION</span></h2>
+    <h2>技术 · 48h 冲刺基线<span class="k">IMPLEMENTATION · SPRINT BASELINE</span></h2>
   </div>
 
-  <h3><span class="n">6.1</span>分层</h3>
-  <div class="spec"><span class="cap">ARCHITECTURE</span>
-<span class="k">表现</span>    three.js · 星球网格 · 非牛顿材质 · 小人骨骼 · 粒子 · 后期
-<span class="k">交互</span>    InputProvider ×3 · 技能调度 · 打击感管线 · 太空画笔
-<span class="k">逻辑</span>    WorldEvent 总线 · 粘土账本 · 小人 AI · 生态 tick
-<span class="k">世界</span>    球面坐标 · OrbitRoot · 球面相机 · 昼夜
-<span class="k">粘土</span>    高度场 + 隐式场融合 · Marching Cubes · chunk 增量重建
-<span class="k">材质</span>    剪切率 → 刚度 / 粘度 / 泛白 插值
-<span class="k">传感</span>    MediaPipe Hands（Worker）· WebRTC DataChannel
-<span class="k">数据</span>    JSON 配置 · IndexedDB 存档 · 埋点队列
-  </div>
+  <p style="color:var(--ink2);font-size:14px;margin:2px 0 6px">
+    本章是 5 人 / 2 天并行冲刺的唯一技术执行口径：目标、取舍、模块边界、接口契约、里程碑与验收都以本章为准。
+    产品需求与四条铁律（00 章）不变；48h 内不进入演示关键路径的条目一律写入 6.2 取舍表。
+    接口契约 v1 于 T+2h 冻结，冻结后的字段级变更须在 6.11 记录，并由接口 Owner（TBD）确认。
+  </p>
 
-  <h3><span class="n">6.2</span>难点</h3>
+  <h3><span class="n">6.1</span>目标口径与演示脚本</h3>
   <table>
-    <thead><tr><th style="width:130px">难点</th><th style="width:270px">问题</th><th>解法</th></tr></thead>
+    <thead><tr><th style="width:130px">项目</th><th>48h 口径</th></tr></thead>
     <tbody>
-      <tr><td><b>剪切响应</b></td><td>同一表面要同时表现软、粘、硬三种状态</td><td>按最近 120ms 的位移速度算剪切率，插值刚度与着色；硬态计时 0.6s 回落</td></tr>
-      <tr><td><b>粘土重建</b></td><td>每次点击都改地形，全量重建必卡</td><td>高度场 + 隐式融合，只重建 12° chunk；Worker 计算；每帧 ≤ 2 个</td></tr>
-      <tr><td><b>球面公转</b></td><td>天体、碎片、小人同处一个运动系</td><td>全部挂 OrbitRoot，只转根节点；星球反向自转；不做引力</td></tr>
-      <tr><td><b>双传感器</b></td><td>频率、噪声、延迟不同</td><td>统一 InputProvider，技能层只认 skill / power / direction</td></tr>
-      <tr><td><b>生态模拟</b></td><td>20 小人 + 建造 + 树河</td><td>AI 与生态 5s tick，表现层插值；树河对象池</td></tr>
+      <tr><td>交付物</td><td>可演示的桌面 Web demo，单页；<code>node server.mjs</code> 启动，浏览器直开，不打包、不登录</td></tr>
+      <tr><td>演示环境</td><td>Chrome / Edge 桌面版，1280×800 以上；局域网可选手机副屏（stretch）</td></tr>
+      <tr><td>演示脚本</td><td>60–90 秒：捏星球 → 破坏 → 小人回收修补 → 生态演化，全程无加载、无报错</td></tr>
+      <tr><td>成功标准</td><td>脚本连续两次彩排无阻塞；控制台零 JS 错误；stack200 基准不回退</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">DEMO SCRIPT · 60–90s</span>
+0:00–0:15  捏：左键慢压（深而柔）+ 快速拖拽（浅痕 + 泛白），展示同一颗星球的软硬两态
+0:15–0:35  砸：拳、斩（爆为 stretch）；碎片入轨，顿帧 / 震动 / 泛白同帧
+0:35–0:55  搬与补：小人发现 → 回收 → 抱着土块 → 补成新丘，ECO 上升
+0:55–1:30  长：ECO 到阈值依次出现树 / 田 / 房 / 河；镜头环绕收尾
+  </div>
+
+  <h3><span class="n">6.2</span>硬性取舍清单 · CUT LINE</h3>
+  <table>
+    <thead><tr><th style="width:150px">功能</th><th style="width:90px">决策</th><th>48h 口径</th><th style="width:150px">影响</th></tr></thead>
+    <tbody>
+      <tr><td><b>手机体感</b></td><td>暂缓</td><td>不作为演示关键路径；保留 PhoneRemote / SSE 代码，仅当 M1 提前完成再做 stretch 联调</td><td>POC-3 不计入 48h</td></tr>
+      <tr><td><b>摄像头手势</b></td><td>不做</td><td>GestureProvider 保留空壳接口；演示不依赖摄像头</td><td>POC-4 顺延</td></tr>
+      <tr><td><b>键鼠兜底</b></td><td>做</td><td>三通道统一 InputProvider；键盘 <code>1/2/3</code> 释放技能，<code>A/S/D</code> 为规格兜底键位</td><td>演示默认键鼠</td></tr>
+      <tr><td><b>三技能</b></td><td>降级</td><td>拳 + 斩为 P0 最小集；爆保留代码、视 T+24 后时间决定是否进演示</td><td>POC-4 部分覆盖</td></tr>
+      <tr><td><b>太空画笔</b></td><td>延后</td><td>不进 48h demo；不新建模块，不占主线程预算</td><td>POC-6 顺延</td></tr>
+      <tr><td><b>账号 / 云存档</b></td><td>不做</td><td>无登录、无云同步；IndexedDB 只冻结 schema（见 6.6）</td><td>—</td></tr>
+      <tr><td><b>埋点上报</b></td><td>不做</td><td>不上报、不接第三方；保留 EventBus 事件名与字段（见 6.5）</td><td>7.1 表暂作定义</td></tr>
+      <tr><td><b>自动存档 / 离线结算</b></td><td>不做</td><td>刷新即重开；回放、30s 自动存档、离线推进全部延后</td><td>1.4 暂不兑现</td></tr>
+      <tr><td><b>音频 / ASMR</b></td><td>占位</td><td>无音频资源则不接；保留 <code>impact / repair / build</code> 事件钩子</td><td>演示静音可接受</td></tr>
+      <tr><td><b>生态</b></td><td>最小可视</td><td>修复 → ECO 上涨 → 树 / 田 / 房 / 河按阈值出现；完整公式、离线结算不做</td><td>4.4 公式为闭环期目标</td></tr>
+      <tr><td><b>小人</b></td><td><b>W4 已接</b></td><td>9 人基线升级为程序化布偶：弹簧骨架 + squash&amp;stretch，姿态机 idle / walk / carry / flight / ragdoll / getup / cheer / build；受击布偶、落地自动爬起（≤2.45s）；20 人默认、30 人底线；无物理引擎</td><td>?bench=minions 实测达标（6.10）</td></tr>
+      <tr><td><b>独立土块 600 / 合批</b></td><td>不做</td><td>地形只做球面高度场 + 增量重建；土块合批不进入 48h</td><td>REQ-107 延后</td></tr>
+      <tr><td><b>手机延迟 60ms / WebRTC</b></td><td>降级</td><td>现行 SSE + JSON POST（<code>/api/events</code>、<code>/api/phone</code>）；不追 80ms 指标</td><td>3.2 指标降级</td></tr>
     </tbody>
   </table>
 
-  <h3><span class="n">6.3</span>性能预算</h3>
+  <h3><span class="n">6.3</span>架构与线程模型</h3>
+  <div class="spec"><span class="cap">RUNTIME DATA FLOW</span>
+Pointer / Phone / Motion ──▶ Game（唯一编排层）──▶ Planet.deform / SkillSystem.cast / ClayLedger
+                                   │                        │
+                                   ▼                        ▼
+                              EventBus ──▶ Hud / Ecology / Minions / PhonePanel
+                                   │
+Planet.dirty(Set&lt;chunkId&gt;) ──▶ Rebuild Worker（顶点 + 差分法线）──built(pos,nor)──▶ 主线程 apply（addUpdateRange 增量上传）
+  </div>
   <table>
-    <thead><tr><th style="width:150px">指标</th><th style="width:120px">目标</th><th style="width:150px">底线</th><th>保障</th></tr></thead>
+    <thead><tr><th style="width:110px">线程 / 层</th><th>职责</th><th style="width:230px">硬约束</th></tr></thead>
     <tbody>
-      <tr><td>帧率</td><td class="num">60 fps</td><td class="num">45 / 30</td><td>低多边形、无实时阴影、特效池化</td></tr>
-      <tr><td>chunk 重建</td><td class="num">≤ 3 ms</td><td class="num">≤ 6 ms</td><td>增量、Worker、可视优先</td></tr>
-      <tr><td>独立土块</td><td class="num">≤ 600</td><td class="num">≤ 900</td><td>超限合批</td></tr>
-      <tr><td>轨道碎片</td><td class="num">≤ 60</td><td class="num">≤ 90</td><td>对象池</td></tr>
-      <tr><td>同屏小人</td><td class="num">20</td><td class="num">30</td><td>简化骨骼、低频 AI</td></tr>
-      <tr><td>手势推理</td><td class="num">30 fps</td><td class="num">20 fps</td><td>640×480、Worker、跳帧</td></tr>
-      <tr><td>手机延迟</td><td class="num">60 ms</td><td class="num">120 ms</td><td>局域网直连、端侧判定</td></tr>
-      <tr><td>首屏</td><td class="num">≤ 2 s</td><td class="num">≤ 4 s</td><td>程序化星球、懒加载</td></tr>
-      <tr><td>内存</td><td class="num">≤ 400 MB</td><td class="num">≤ 600 MB</td><td>chunk 卸载、纹理复用</td></tr>
+      <tr><td><b>主线程 · Game</b></td><td>rAF 主循环、输入路由、账本结算、HUD、渲染提交</td><td>不逐顶点计算几何；单帧不做全量重建</td></tr>
+      <tr><td><b>Rebuild Worker</b></td><td>12° chunk 顶点位置 + 差分法线；Transferable 回传缓冲</td><td>只读高度场镜像；不触碰 DOM / three 对象</td></tr>
+      <tr><td><b>调度层 · Planet.update</b></td><td>dirty 队列、每帧 ≤ 2 chunk、3ms 预算、点击 chunk 插队、fps&lt;45 降级</td><td>在途 ≤ 2；Worker 2.5s 看门狗；失败自动回主线程</td></tr>
+      <tr><td><b>逻辑层 · EventBus</b></td><td>模块间唯一通信通道（impact / fragment / recover / repair / build / eco）</td><td>模块不得互相直接改状态；跨模块写操作经 Game</td></tr>
+      <tr><td><b>数据层</b></td><td>ClayLedger 五池、高度场 Float32Array、生态值</td><td>五池总量恒 1000；任何增减必须成对 transfer</td></tr>
+    </tbody>
+  </table>
+  <table>
+    <thead><tr><th style="width:180px">每帧顺序（animate）</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td>1 · 时钟</td><td>dt = min(getDelta, 0.05)；命中顿帧期间 dt × 0.15</td></tr>
+      <tr><td>2 · 世界</td><td>OrbitRoot 公转（24s/圈）；viewDir = 相机位置转到星球本地系</td></tr>
+      <tr><td>3 · 更新</td><td>Planet → Fragments → Minions → Ecology → Skills → CameraRig</td></tr>
+      <tr><td>4 · HUD / 渲染</td><td>冷却条、土量、ECO；单次 renderer.render</td></tr>
     </tbody>
   </table>
 
-  <h3><span class="n">6.4</span>验证顺序</h3>
+  <h3><span class="n">6.4</span>模块边界、目录结构与规范</h3>
+  <div class="spec"><span class="cap">TREE · 以 D:\Kryptonite 为根</span>
+index.html            phone.html            server.mjs（静态 + /api/* SSE 桥）
+package.json          README.md             docs/game-spec.html
+vendor/three.module.js
+src/
+  main.js  style.css
+  core/    Game.js  config.js  ClayLedger.js  EventBus.js
+  world/   Planet.js  chunkMath.js  planet-rebuild.worker.js  CameraRig.js  Fragments.js  Stars.js
+  skills/  SkillSystem.js
+  minions/ MinionSystem.js  MinionRig.js  MinionPoses.js  MinionFlight.js  MinionBench.js  MinionDemo.js
+  ecology/ Ecology.js
+  input/   PointerProvider.js  MotionProvider.js  GestureProvider.js  PhoneRemote.js
+  phone/   controller.js  swing.js
+  ui/      Hud.js  StartScreen.js  PhonePanel.js
+  bench/   Bench.js
+tools/     bench-cdp.mjs
+  </div>
   <table>
-    <thead><tr><th style="width:66px">编号</th><th style="width:290px">验证内容</th><th>通过判定</th><th style="width:56px">工时</th></tr></thead>
+    <thead><tr><th style="width:130px">模块</th><th style="width:220px">主文件</th><th>职责 / 对外接口</th><th style="width:120px">写入域 Owner</th></tr></thead>
     <tbody>
-      <tr><td class="i">POC-1</td><td>堆土 + chunk 重建</td><td>无接缝、单次 ≤ 3ms、45fps</td><td class="num">4 d</td></tr>
-      <tr><td class="i">POC-2</td><td>剪切响应（慢压 / 快击）</td><td>深度差 ≥ 4 倍，泛白 1 帧内可见</td><td class="num">3 d</td></tr>
-      <tr><td class="i">POC-3</td><td>手机扫码 + 体感延迟</td><td>配对 ≤ 10s、端到端 ≤ 80ms</td><td class="num">2 d</td></tr>
-      <tr><td class="i">POC-4</td><td>拳 / 斩 / 爆 手感</td><td>5 人能准确区分</td><td class="num">3 d</td></tr>
-      <tr><td class="i">POC-5</td><td>碎片入轨 + 小人回收</td><td>10s 内看到完整搬运，无穿模</td><td class="num">3 d</td></tr>
-      <tr><td class="i">POC-6</td><td>太空画笔挤出</td><td>三笔内可辨认，无破面</td><td class="num">2 d</td></tr>
-      <tr><td class="i">POC-7</td><td>手机横屏可用</td><td>中端安卓 ≥ 30fps</td><td class="num">1 d</td></tr>
+      <tr><td><b>编排</b></td><td>core/Game.js</td><td>构造所有系统；stack / dig / cast / reset / animate；世界→本地坐标换算</td><td class="i">W1</td></tr>
+      <tr><td><b>参数</b></td><td>core/config.js</td><td>唯一数值源：网格、堆叠、剪切、技能、生态、镜头常量</td><td class="i">W2（共享只读）</td></tr>
+      <tr><td><b>账本</b></td><td>core/ClayLedger.js</td><td>五池 1000 守恒；transfer 成对记账</td><td class="i">W4</td></tr>
+      <tr><td><b>事件</b></td><td>core/EventBus.js</td><td>on / emit；模块解耦</td><td class="i">W1</td></tr>
+      <tr><td><b>星球</b></td><td>world/Planet.js + chunkMath.js + *.worker.js</td><td>高度场、deform、chunk 增量重建（内部私有）、接缝校验、泛白贴片；对外不再暴露 rebuild/refresh 兼容别名</td><td class="i">W2</td></tr>
+      <tr><td><b>技能</b></td><td>skills/SkillSystem.js</td><td>冷却、剥离、碎片、冲击环、顿帧回调</td><td class="i">W3</td></tr>
+      <tr><td><b>碎片</b></td><td>world/Fragments.js</td><td>spawn / claimable / remove / clear；轨道上限 60</td><td class="i">W3</td></tr>
+      <tr><td><b>小人</b></td><td>minions/MinionSystem.js + MinionRig / Poses / Flight</td><td>人口与状态机 idle / fetch / carry / cheer / build / ragdoll / getup；连体服式小扁椭圆头（无眼）+ 胶囊躯干 + 两段四肢；颈托/肩窝/胯部圆滑过渡 + 橡胶材质；squash&amp;stretch；击飞 / 翻滚 / 弹跳 / 0.55s 爬起；飞行积分（引力只向球心）；搬运闭环与五池记账；?demo=minion 单人近景</td><td class="i">W4</td></tr>
+      <tr><td><b>生态</b></td><td>ecology/Ecology.js</td><td>ECO 值、树 / 田 / 房 / 河、建造任务队列</td><td class="i">W5</td></tr>
+      <tr><td><b>输入</b></td><td>input/*.js + phone.html</td><td>键鼠常开；手机生产链路 = phone.html → /api/events SSE → PhoneRemote → Game.stack/cast；MotionProvider(8787 WS) 仅兼容保留（deprecated）；手势骨架</td><td class="i">W1</td></tr>
+      <tr><td><b>界面</b></td><td>ui/*.js + style.css</td><td>HUD、开始页、手机面板；只读状态，不写玩法数据</td><td class="i">W5</td></tr>
+      <tr><td><b>基准</b></td><td>bench/Bench.js + tools/bench-cdp.mjs</td><td>入口分发 ?bench=stack200 / shear / minions；__benchResult 输出；minions 压测实现归 minions/MinionBench.js（W4）</td><td class="i">W2（入口）/ W4（minions）</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><b>命名</b>：类 PascalCase；函数 / 变量 camelCase；私有字段 <code>_prefix</code>；数值常量 UPPER_SNAKE 且只在 config.js 定义；Worker 文件名以 <code>.worker.js</code> 结尾；基准脚本 <code>bench-*.mjs</code>。</li>
+    <li><b>编码</b>：UTF-8 无 BOM；2 空格缩进；单引号；保留分号；ES Module；浏览器直跑，无构建步骤；three.js 用 <code>vendor/three.module.js</code> importmap，不引 CDN。</li>
+    <li><b>协作</b>：不碰 git；动手前先读远端最新文件；一人一时只改自己写入域；跨模块接口变更先改 6.5 契约再改代码；新增文件用领域前缀命名并登记到 6.4。</li>
+  </ul>
+
+  <h3><span class="n">6.5</span>接口契约 v1 · T+2h 冻结</h3>
+  <div class="spec"><span class="cap">A · INPUT PROVIDER（三通道统一出口）</span>
+// 键鼠通道（常开）
+PointerProvider { name, available, dispose() }
+// 可选通道（手机体感 / 摄像头手势）
+MotionProvider / GestureProvider { name, available, enable(): Promise&lt;boolean&gt;, disable?(): void }
+// 手机生产链路：phone.html → server /api/events → PhoneRemote → Game.stack / Game.cast
+// MotionProvider（8787 WS）仅兼容保留，deprecated；不再新增接入
+
+// 归一化动作事件（进入 Game.cast 之前）
+Action = {
+  skill:  'punch' | 'slash' | 'boom',
+  power:  number,        // 0.0 – 1.0，缺省 1
+  dir:    Vec3,          // 世界坐标单位向量，指向命中点
+  source: 'pointer' | 'phone' | 'motion' | 'gesture',
+  t:      number         // performance.now()
+}
+
+// 键鼠回调（PointerProvider handlers）
+onStack(dir: Vec3, shear?: number)  // shear: R/s，最近 120ms 位移窗口；POC-2 新增，缺省按软态
+onDig(dir: Vec3)
+onSkill(skill: string, dir: Vec3)
+onInteract()
+  </div>
+  <div class="spec"><span class="cap">B · SKILL / BUS</span>
+SKILLS[skill] = { label, cooldown: s, clayCost: n, fragments: n, radius: rad, depth: R, impulse }
+SkillSystem.cast(skill: string, dirLocal: Vec3, power = 1) -> boolean
+Game.cast(skill: string, worldDir: Vec3, power = 1)        // 世界→本地，成功后 HUD 激活并刷新土量
+// 'impact' 反馈统一走 bus：Game（震屏/顿帧）、MinionSystem（布偶）、PhoneRemote（回推）各自订阅
+// SkillSystem 不再持有直连 hooks.onImpact
+
+bus 'impact'    { skill, dir: Vec3(local), power }
+bus 'fragment'  { count }
+bus 'recover'   { dir }
+bus 'repair'    { dir }
+bus 'build'     { kind: 'farm' | 'house' | 'river' | 'tree' }
+bus 'eco'       { value: 0–100 }
+bus 'deform'    { dir: Vec3(local), amount }
+  </div>
+  <div class="spec"><span class="cap">C · CLAY LEDGER（五池守恒）</span>
+pools = { core: 140, surface: 800, orbit: 0, carrying: 0, solid: 60 }   // total = 1000
+stack(n)  core → surface      strip(n)  surface → orbit      pick(n)  orbit → carrying
+place(n)  carrying → solid    build(n)  core → solid         drop(n)  carrying → orbit
+// build(n) reserved / deprecated：build_free 决策，建筑落成不消耗粘土，未接线属预期
+transfer(from, to, n) -> boolean   // 余额不足返回 false；禁止单边增减
+// 所有调用方（含 bench / demo）只能走上述唯一入口；禁止直接改 pools
+// 产品文档别名：dig = strip；impact = strip(n)；recover = pick；repair = place
+// build_free：farm / house / river 落成不扣粘土，纯视觉增长；build(n) 保留但 deprecated
+  </div>
+  <div class="spec"><span class="cap">D · PLANET / CHUNK</span>
+网格：SphereGeometry(R=1, SEGMENTS=180, RINGS=120)；COLS=181, ROWS=121；顶点 21,901
+chunk：12°；CHUNK_X=30, CHUNK_Y=15；每 chunk 6×8 格；块大小 (8+1)×(6+1)×3 = 189 floats
+高度：heights: Float32Array(21901)，clamp [-0.10, +0.50] R
+
+Planet.deform(dirLocal: Vec3, angle: rad, amount: R)   // cos² 衰减；标脏 chunk 及邻居，跨经度缝补脏
+Planet.flashAt(dirLocal: Vec3, strength: 0–0.45)      // 打击泛白：贴合顶点高度放置，linear 衰减（SHEAR.flashDecay=0.55s）
+Planet.bounce(strength)  Planet.update(dt)  Planet.reset()
+Planet.checkSeams() -> { maxPosDelta, minNormalDot, maxNormalComponentDelta }
+Planet.pendingCount() -> number      planet.rebuildMode -> 'worker' | 'main'
+
+chunkMath.buildChunk(dirs, heights, P, chunkId, outPos, outNor)
+chunkMath.normalAt(dirs, heights, P, row, col, out, o)   // 东差 × 南差；极点回退径向
+
+Worker 消息（Transferable）：
+main → worker  { type:'init', P, dirs:Float32Array } | { type:'heights', idx:Int32Array, vals:Float32Array }
+               { type:'heights-full', heights:Float32Array } | { type:'rebuild', id }
+               { type:'recycle', pos:ArrayBuffer, nor:ArrayBuffer }
+worker → main  { type:'ready' } | { type:'built', id, ms, pos, nor } | { type:'error', message }
+  </div>
+  <div class="spec"><span class="cap">E · MINION / ECOLOGY / HUD</span>
+MinionSystem.update(dt, fragments, planet, craters, ledger, bus, ecology)
+MinionSystem.onImpact(dirLocal: Vec3, power = 1) -> hits   // 半径 hitBase+hitPower*power；三技能共用
+MinionSystem.setPopulation(n) -> count                     // 1–30；默认 9，基准 20 / 30
+MinionSystem.poseCounts() -> { pose: count }
+MinionSystem.reset()                                        // 清 target/carry/air/rag；Game.reset 调用
+craters: Array&lt;{ dir: Vec3, radius: rad, depth: R }&gt;   // 修补后移除
+状态：'idle' | 'fetch' | 'carry' | 'cheer' | 'build' | 'ragdoll' | 'getup'
+生态建造：保留 1 个并发槽（防碎片饥饿）；farm / house / river 由最近 idle 小人认领
+姿态：另含 'walk' | 'flight'（速度 / 腾空推导）；骨架 8 关节 × 两段四肢 + 头枢轴
+受击：fling 0.8 + 1.2p rad/s；hop 0.42 + 0.5p R/s；bounces 2 + round(p)；spin 3.2 + 3.8p
+      布偶 1.4–2.0s，落地弹跳后 0.55s 爬起；不销毁、不消失、无血量
+自测：?bench=minions[&amp;n=20&amp;frag=30] → __benchResult.minions
+      ?demo=minion 单人近景：1/2/3 击飞，W 走动，F 全流程（击飞→爬起→抓取→抱块→修补→欢呼）
+
+Ecology.value: 0–100；ECO_TICK = 5s；ECO_PER_REPAIR = 1.4
+Ecology.takeTask(fromDir: Vec3, maxAngle = 1.4) -> task | null
+Ecology.complete(task)   task = { kind: 'farm' | 'house' | 'river', dir: Vec3, claimed: boolean }
+阈值：farm ≥ 12，house ≥ 25，river ≥ 35；reset() 清空并广播 eco=0
+
+Hud.setEco(v)  setClay(v)  setSource(label, online)  setCooldown(skill, ratio)
+setHint(text)  activateSkill(skill)  hideIntro()
+  </div>
+
+  <h3><span class="n">6.6</span>数据模型与存档（48h 降级：只冻 schema）</h3>
+  <div class="spec"><span class="cap">INDEXEDDB · kryptonite@1</span>
+db: 'kryptonite' (version 1)
+store: 'save' (keyPath: 'id')
+record id = 'world':
+{
+  v: 1, savedAt: number, seed: number,
+  heights: Uint16Array(21901),       // q = round((h + 0.10) / 0.60 * 65535)
+  eco: number, time: number,
+  craters: [{ dir: [x,y,z], radius: number, depth: number }],
+  minions: [{ dir: [x,y,z] }],
+  builds: { farms: [[x,y,z]], houses: [[x,y,z]], river: number|null }
+}
+  </div>
+  <table>
+    <thead><tr><th style="width:150px">项目</th><th>48h 口径</th></tr></thead>
+    <tbody>
+      <tr><td>写入时机</td><td>不自动写档；仅开发调试页可手动导出。刷新即重开（见 6.2）</td></tr>
+      <tr><td>高度场</td><td>Uint16 量化，1.5 万字节级；读档时反量化回 Float32Array 并全量重建</td></tr>
+      <tr><td>天体 / 建造</td><td>只存方向与阈值状态；刷新后按 ECO 重新生成，不追求逐实例还原</td></tr>
+      <tr><td>版本迁移</td><td>v 不匹配直接丢弃并重开；不做迁移器</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.7</span>性能预算与降级策略</h3>
+  <table>
+    <thead><tr><th style="width:140px">指标</th><th style="width:100px">目标</th><th style="width:100px">底线</th><th>保障 / 当前实现</th></tr></thead>
+    <tbody>
+      <tr><td>帧率</td><td class="num">60 fps</td><td class="num">45 fps</td><td>低多边形、无实时阴影、特效池化；rAF 主循环</td></tr>
+      <tr><td>chunk 重建</td><td class="num">≤ 3 ms</td><td class="num">≤ 6 ms</td><td>12° 增量、Worker、每帧 ≤ 2、可视优先</td></tr>
+      <tr><td>单击 → 土块可见</td><td class="num">≤ 100 ms</td><td class="num">≤ 150 ms</td><td>点击 chunk 插队；只看命中点所在 chunk</td></tr>
+      <tr><td>轨道碎片</td><td class="num">≤ 60</td><td class="num">≤ 90</td><td>对象数量上限；不做合批（6.2）</td></tr>
+      <tr><td>同屏小人</td><td class="num">20（W4）</td><td class="num">30</td><td>共享几何 / 材质；两段四肢 + 弹簧-阻尼关节；背面小人剔除；25% 人口并发决策；无物理引擎</td></tr>
+      <tr><td>首屏</td><td class="num">≤ 2 s</td><td class="num">≤ 4 s</td><td>程序化贴图、vendor 本地 three、无网络依赖</td></tr>
+      <tr><td>内存</td><td class="num">≤ 400 MB</td><td class="num">≤ 600 MB</td><td>高度场约 0.09 MB、块缓冲池复用、无每帧分配</td></tr>
+      <tr><td>手机延迟（stretch）</td><td class="num">—</td><td class="num">≤ 120 ms</td><td>SSE + POST；不追 60ms（6.2）</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">DEGRADE POLICY</span>
+fpsEma &lt; 45          → 每帧 1 chunk；dirty 按 viewDir 可见性优先
+Worker 2.5s 无回包    → terminate + 重标脏，回主线程重建（stats.workerFallbacks++）
+Worker 构造/传输异常   → 静默回主线程；?noworker=1 强制回退
+点击命中 chunk         → latency 队列插队，跳过 FIFO
+dirty 为空             → 不进入调度；渲染照常
+  </div>
+  <div class="spec"><span class="cap">MEASURED · 2026-12-05 · RTX 4060 Laptop / Edge headless GPU</span>
+POC-1   stack200：fps 59.8（p5 59.5）· chunk p95 0.1ms · 超 3ms 0 次 · 点击 p50 8.1 / p95 11.7ms · 接缝 maxNormalComponentDelta 0
+POC-1.5 stack200：fps 59.8（p5 59.9）· compute p95 0.1ms / max 0.2ms · apply p95 0ms / max 0.2ms
+        点击 p50 26.6 / p95 30.1 / max 50.4ms · pendingLeft 0 · 五池 1000 balanced
+回退实测：mode main · fallbacks 1 · fps 60 · 点击 p95 13.4ms · 零 JS 错误
+POC-2   shear 基准：慢 0.08R / 快 0.018R = 4.44x（pass）· 状态 0.05 fluid / 0.30 viscoelastic / 2.0 thickening
+        泛白 起手 0.45 → 次帧 0.409 → 512ms 归零（1 帧可见 + 0.6s 恢复均 pass）· 接缝 0 · 五池 balanced
+W4      ?bench=minions n=20 + 32 碎片：fps 60 / 59.8（降 0.33% ≤15 pass）· frame p95 16.7ms · draw 99 / 73.0k tris
+        n=30 + 35 碎片：fps 58.2（预热基线）/ 59.6（降 0%）· frame p95 16.7ms · draw 232 / 124.7k tris
+        连体服式小扁椭圆头（无眼）+ 胶囊躯干 + 两段四肢；肩窝/胯部过渡、橡胶材质
+        ragdoll 击飞/翻滚/弹跳/0.55s 爬起；姿态并存 flight / walk / ragdoll / carry
+        carrying 池 = 手中土块（2/2、3/3）；五池 1000 balanced · 零 JS 错误
+        ?demo=minion：拳/斩/爆均触发 ragdoll，bounce/getup/全流程（飞行抓取→抱块→修补→欢呼）实测通过
+W4 复测 stack200：fps 59.3（p5 59.5）· compute p95 0.1ms / apply p95 0.1ms
+        点击 p50 22.5 / p95 28.4 / max 36.3ms · 接缝 maxNormalComponentDelta 0 · 五池 balanced
+        shear：慢/快 4.44x（pass）· 泛白 512ms 归零（pass）· 接缝 0 · balanced
+AUDIT   全链路（真实点击/键盘）：start / stack3 / dig2 / 拳 / 斩 / 爆 / 连按8 / 连点20 / 连挖5 全通
+        五池逐步 sum=1000；dropCarry 1 次（carrying→orbit）；reset 回默认池；生态 tree3 / farm3 / house1 / river true
+        ECO 37.8 · HUD mismatch 0 · carrying 池 = 手中；start.html 样张只弹 toast（非入口）
+        Worker 注入失败 worker→main（fallbacks 1、pending 0）；CPU 10x：fps 8.2 / degradedFrames 90 / pending 189
+        恢复 1x 后 1668ms 排空到 0 · 零 JS 错误
+  </div>
+
+  <h3><span class="n">6.8</span>五条并行工作流（Owner TBD）</h3>
+  <table>
+    <thead><tr><th style="width:56px">编号</th><th style="width:190px">工作流</th><th style="width:250px">主写入域</th><th>交付</th><th style="width:64px">Owner</th></tr></thead>
+    <tbody>
+      <tr><td class="i">W1</td><td><b>环境底座 + 交互路由</b></td><td>server.mjs、index.html、main.js、src/input/*、Game.js 路由部分</td><td>T+8 可启动可操作；三通道接口壳；A/S/D 兜底；手机 SSE stretch</td><td class="i">TBD</td></tr>
+      <tr><td class="i">W2</td><td><b>粘土网格与剪切手感</b></td><td>Planet.js、chunkMath.js、planet-rebuild.worker.js、config.js、bench/*、tools/bench-cdp.mjs</td><td>POC-1 / 1.5 已验收；POC-2 最小闭环 T+8；stack200 + shear 基准数据</td><td class="i">TBD</td></tr>
+      <tr><td class="i">W3</td><td><b>破坏技能 + 物理反馈</b></td><td>SkillSystem.js、Fragments.js、CameraRig.js、Game.onImpact</td><td>拳 / 斩可用；碎片入轨、顿帧、震动、泛白；爆为 stretch</td><td class="i">TBD</td></tr>
+      <tr><td class="i">W4</td><td><b>小人回收修补闭环 + 布偶手感</b></td><td>minions/MinionSystem.js + MinionRig / Poses / Flight / Bench、craters 数据、ClayLedger.js</td><td>布偶骨架 + 姿态机（含 ragdoll / getup / flight）；飞行回收（引力只向球心）；砸 → 碎片 → 回收 → 搬运 → 修补 → 欢呼；五池守恒；?bench=minions 20 人 ≤15%，30 人底线</td><td class="i">W4</td></tr>
+      <tr><td class="i">W5</td><td><b>生态 + 建造种田 + HUD + 性能联调</b></td><td>Ecology.js、Hud.js、StartScreen.js、PhonePanel.js、style.css</td><td>ECO → 树 / 田 / 房 / 河；HUD 全量；T+44 性能冻结</td><td class="i">TBD</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.9</span>里程碑与验收判据</h3>
+  <table>
+    <thead><tr><th style="width:84px">时点</th><th style="width:190px">里程碑</th><th>验收判据</th></tr></thead>
+    <tbody>
+      <tr><td class="i">T+0</td><td>方案 v1 发布</td><td>本文件落入 docs/game-spec.html；6.5 契约可引用</td></tr>
+      <tr><td class="i">T+2h</td><td>接口冻结</td><td>6.5 A–E 字段无歧义；各工作流确认写入域；变更走 6.11</td></tr>
+      <tr><td class="i">T+8h</td><td>主链路可跑</td><td>server 启动；加载零报错；单击堆土且 Worker 重建；HUD 初始值正确</td></tr>
+      <tr><td class="i">T+24h</td><td><b>M1 · 集成</b></td><td>捏 → 砸 → 回收 → 修补闭环可连续跑 3 分钟；stack200 不回退；点击 ≤ 100ms</td></tr>
+      <tr><td class="i">T+36h</td><td><b>M2 · 内容</b></td><td>ECO 触发树 / 田 / 房 / 河；HUD 冷却与生态完整；占位音效钩子；无 P0 视觉穿模</td></tr>
+      <tr><td class="i">T+44h</td><td><b>性能冻结</b></td><td>stack200 + shear 基准达标（6.10）；接缝逐位一致；五池 1000；仅修 P0</td></tr>
+      <tr><td class="i">T+48h</td><td><b>演示</b></td><td>60–90s 脚本两次彩排无阻塞；首屏 ≤ 4s；控制台零错误</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.10</span>POC 路线状态与实测数据</h3>
+  <table>
+    <thead><tr><th style="width:80px">编号</th><th style="width:180px">内容</th><th style="width:90px">状态</th><th>实测 / 判据</th></tr></thead>
+    <tbody>
+      <tr><td class="i">POC-1</td><td>堆土 + 12° chunk 增量重建</td><td><b>已完成</b></td><td>stack200：fps 59.8 / p5 59.5；chunk p95 0.1ms，超 3ms 0 次；点击 p50 8.1 / p95 11.7 / max 17.4ms；接缝 maxNormalComponentDelta 0；五池 balanced</td></tr>
+      <tr><td class="i">POC-1.5</td><td>重建计算迁 Worker</td><td><b>已完成</b></td><td>compute p95 0.1ms / max 0.2ms（n=1309）；apply p95 0ms / max 0.2ms（n=1295）；点击 p50 26.6 / p95 30.1 / max 50.4ms；pendingLeft 0；回退路径实测可用</td></tr>
+      <tr><td class="i">POC-2</td><td>剪切响应（慢压 / 快击）</td><td><b>已完成</b></td><td>?bench=shear：慢 0.08R / 快 0.018R，深度差 4.44x（≥4 pass）；状态探针 0.05→fluid、0.3→viscoelastic、2.0→thickening；泛白起手 0.45、次帧 0.409、512ms 归零（1 帧可见 + 0.6s 恢复 pass）；接缝 maxNormalComponentDelta 0；五池 balanced；参数 0.15 / 0.50 R/s；stack200 无回退</td></tr>
+      <tr><td class="i">POC-3</td><td>手机扫码 + 体感延迟</td><td>48h 外</td><td>SSE 链路已具备，仅作 stretch；不追 80ms</td></tr>
+      <tr><td class="i">POC-4</td><td>拳 / 斩 / 爆 手感</td><td>部分</td><td>拳 + 斩进 48h；爆视 T+24 后时间</td></tr>
+      <tr><td class="i">POC-5</td><td>碎片入轨 + 小人回收（W4 连体服布偶）</td><td><b>已完成</b></td><td>连体服式小扁椭圆头（无眼）+ 胶囊躯干 + 两段四肢的奶油白橡胶布偶；受击击飞/翻滚/弹跳/0.55s 爬起；飞行抓取 → 抱块 → 修补 → 欢呼闭环。?bench=minions n=20：60 / 59.8 fps（降 0.33% pass），p95 16.7ms，99 calls / 73.0k tris，ragdoll1 / walk2 / carry2 / idle12 / flight3，carrying 2 = 手中 2；n=30：58.2（预热基线）/ 59.6 fps（降 0%），232 calls / 124.7k tris，flight5 / ragdoll2 / walk1 / idle19 / carry3，carrying 3 = 手中 3；五池 balanced、零 JS 错误；?demo=minion 近景自检通过</td></tr>
+      <tr><td class="i">POC-6</td><td>太空画笔挤出</td><td>48h 外</td><td>延后</td></tr>
+      <tr><td class="i">POC-7</td><td>手机横屏可用</td><td>48h 外</td><td>延后</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.11</span>待确认决策清单</h3>
+  <table>
+    <thead><tr><th style="width:44px">#</th><th style="width:270px">决策</th><th>建议 / 默认</th><th style="width:90px">拍板</th></tr></thead>
+    <tbody>
+      <tr><td class="i">D1</td><td>手机体感是否作为 T+24 后 stretch</td><td>是；仅当 M1 提前完成，不挤占 M2 / 冻结</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D2</td><td>技能做几个</td><td>拳 + 斩 P0；爆保留代码，T+24 后视时间</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D3</td><td>原排期 18 d 与 15 d 出入</td><td>串行估时以 18 d 为基线；48h 冲刺独立记；7.2 已改</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D4</td><td>48h 内是否做任何存档</td><td>不做；只冻结 6.6 schema，刷新重开</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D5</td><td>是否同步 docx</td><td>仓库无方案书 docx（docs/汇报讲稿.docx 为汇报稿）；不硬改</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D6</td><td>生态演示是否允许加速参数</td><td>允许 <code>?demo=eco</code> 注入初始 ECO（仅演示页，不改正式阈值）</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D7</td><td>镜头距离以哪版为准</td><td>48h 保持代码 1.9–7.0R；闭环期再对齐 0.6–4.0R</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D8</td><td>手机链路长期方案</td><td>SSE 先行；WebRTC 是否回补在闭环期评估</td><td class="i">待确认</td></tr>
+      <tr><td class="i">D9</td><td>技能剥离量 &gt; 可视碎片数造成的 orbit 滞留（P1）</td><td>演示后决策：48h 不处理。现状：拳 8→5、斩 15→9、爆 40→24，碎片上限 60；审计生态段 orbit 32 / 可认领碎片 8 + 手中 1，约 23–24 单位滞留且无碎片可回收。候选修法：每个碎片携带多单位，或剥离数 = 碎片数</td><td class="i">deferred</td></tr>
+      <tr><td class="i">D10</td><td>建筑落成是否消耗粘土（P2）</td><td>build_free：建筑落成不消耗粘土，纯视觉增长；<code>ledger.build</code> 标 reserved / deprecated，未接线属预期</td><td class="i">已关闭</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">6.12</span>本版修订说明 · 技术审计结论</h3>
+  <table>
+    <thead><tr><th style="width:190px">原文档</th><th style="width:260px">代码 / 现状</th><th>本版处理</th></tr></thead>
+    <tbody>
+      <tr><td>2.1 “顶点 ≤ 3k”</td><td>SphereGeometry(180×120) = 21,901 顶点</td><td>按真实网格修订；LOD 降采样列为闭环期优化</td></tr>
+      <tr><td>6.1 “隐式场 + Marching Cubes”</td><td>实际为球面高度场 + 位移网格，无 MC</td><td>技术方案改写为高度场；独立土块 / MC 不进 48h</td></tr>
+      <tr><td>6.4 逐项合计 18 d，7.2 写 15 d</td><td>不一致</td><td>7.2 改 18 d 串行基线，并单列 48h 冲刺；标 D3 待确认</td></tr>
+      <tr><td>1.2 镜头 0.6–4.0R</td><td>代码 CAM_MIN 1.9 / CAM_MAX 7.0</td><td>48h 以代码为准；D7 待确认</td></tr>
+      <tr><td>3.3 技能半径 / 深度</td><td>拳 0.14/0.05、斩 0.055/0.055、爆 0.34/0.12</td><td>48h 按代码手感；闭环期回写参数表</td></tr>
+      <tr><td>4.1 回收“弹弓 / 钩爪”</td><td>W4 实现为起跳飞行抓取，引力只向球心，落地自动恢复</td><td>按实现标注；弹弓 / 钩爪列为闭环期表现层</td></tr>
+      <tr><td>2.2 刚度 / 粘度数值</td><td>无物理刚度求解；POC-2 用深度 / 角度 / 泛白</td><td>标注为手感参考；真正的刚度求解不进 48h</td></tr>
+      <tr><td>2.2 慢压 3–6s 回填、0.4s 回弹</td><td>未实现</td><td>48h 只做深度差与泛白；回填 / 回弹延后</td></tr>
+      <tr><td>1.1 星球反向自转</td><td>OrbitRoot 正向 24s，星球本体不自转</td><td>文档按实现改写；视觉等价</td></tr>
+      <tr><td>3.1 输入契约含 point</td><td>代码只消费 skill / power / dir</td><td>契约 v1 去掉 point；t 由通道补</td></tr>
+      <tr><td>3.2 WebRTC DataChannel</td><td>实际 SSE + JSON POST</td><td>标为降级；D8 待确认</td></tr>
+      <tr><td>4.4 生态公式</td><td>每次修复 +1.4；阈值 12 / 25 / 35</td><td>标为 48h 简化口径；公式为闭环期目标</td></tr>
+      <tr><td>1.4 30s 自动存档</td><td>未实现</td><td>48h 不做；只冻 schema（6.6）</td></tr>
+      <tr><td>7.1 埋点事件</td><td>无上报实现</td><td>保留事件名与字段；48h 不落采集</td></tr>
+      <tr><td>重复接口：SkillSystem hooks + bus impact</td><td>同一次命中走两条通知路径</td><td>已收敛：删除 hooks.onImpact，Game/Minion/Phone 统一订阅 bus 'impact'；6.5 B 已同步</td></tr>
+      <tr><td>重复接口：Planet.rebuild / refresh</td><td>旧兼容别名，无人引用；chunk 重建已有内部调度</td><td>已删除；唯一入口 = deform / flashAt / bounce / update / reset / checkSeams / pendingCount / rebuildMode</td></tr>
+      <tr><td>五池旁路：bench 直接改 pools</td><td>stack200 供土、minions 供碎片绕过 transfer</td><td>已改为 ledger.transfer；6.5 C 明确“所有调用方只能走唯一入口”</td></tr>
+      <tr><td>重复 HUD 写：reset 直接 setEco(0)</td><td>Ecology.reset 已广播 eco=0</td><td>删除直写，统一走 bus 'eco'</td></tr>
+      <tr><td>手机双通道：MotionProvider(8787 WS) vs PhoneRemote(SSE)</td><td>两者都能叫“手机体感”，生产链路是 PhoneRemote + phone.html</td><td>保留 HUD 循环行为；MotionProvider 标 deprecated，待 W1 协调移除</td></tr>
+      <tr><td>开始页双实现：start.html vs StartScreen</td><td>start.html 按钮只弹 toast，不是游戏入口</td><td>标为视觉样张；正式入口仍为 index.html 内置 StartScreen；不改协作者意图</td></tr>
+      <tr><td>捏/砸/看 mode 按钮</td><td>仅切换 .on，不改变玩法</td><td>标 deprecated 视觉占位；待 W5 决定接模式机或移除</td></tr>
+      <tr><td>W4 小人追加重做（2026-12-05）</td><td>原为球身 + 两点眼，远看白团子；ragdoll 只原地跳</td><td>已重做：圆头/胶囊躯干/两段四肢、奶油粘土、弹簧-阻尼关节、squash、击飞/翻滚/弹跳/爬起；新增 ?demo=minion；见 6.7 / 6.10</td></tr>
+      <tr><td>W4 小人视觉二次调整（2026-12-05）</td><td>要求更像连体服、橡胶质感、无眼、头更小更扁；不能动动作/受击/飞行/搬运</td><td>已改：小扁椭圆头、无眼；颈托/肩窝/胯部圆滑过渡；移除肘/膝球，靠胶囊端部重叠；MeshPhysicalMaterial 哑光橡胶 + 柔和高光；动作接口与压测不变；20 人 59.8 / 30 人 59.6，五池 balanced</td></tr>
+      <tr><td>生态建造饥饿（审计发现）</td><td>碎片一直可认领时，小人只接 fetch，farm / house / river 任务长期排队；首轮审计 ECO 24 时 farm=0</td><td>已最小修复：MinionSystem 保留 1 个建造并发槽；复测 farm 3 / house 1 / river true，HUD mismatch 0</td></tr>
+      <tr><td>fps&lt;45 调度降级（审计）</td><td>CPU 10x 下 fps 8.2、chunk 队列 189</td><td>实测每帧降为 1 chunk（degradedFrames 90）；恢复 1x 后 1668ms 排空到 0；五池 balanced、零错误</td></tr>
+      <tr><td>全链路审计（2026-12-05）</td><td>UI→输入→技能→形变/泛白→碎片→五池→回收/搬运/修补→生态→reset；含 dropCarry、Worker 失败、fps&lt;45、start.html 样张</td><td>全部 PASS；证据：audit-report.json + lowfps-report.json（运行时采集）；本表上一行的低 fps 为专项补充</td></tr>
+      <tr><td>技能剥离量 &gt; 可视碎片数（P1，deferred）</td><td>拳 8→5、斩 15→9、爆 40→24；上限 60；生态审计段 orbit 32 / 可认领碎片 8 + 手中 1，约 23–24 单位滞留不可回收</td><td>deferred：演示后再决策，48h 不改经济口径；候选 = 每个碎片携带多单位 / 剥离数 = 碎片数；见 6.11 D9</td></tr>
+      <tr><td>ledger.build 无调用方（P2，已关闭）</td><td>6.5 C 暴露 build=core→solid，但生态 farm / house / river 落成不扣粘土</td><td>已决定 build_free：建筑落成不消耗粘土、纯视觉增长；<code>ledger.build</code> 标 reserved / deprecated，未接线属预期；见 6.11 D10</td></tr>
     </tbody>
   </table>
 </section>
@@ -863,11 +1177,17 @@ rivers = eco ≥ <span class="v">60</span> ? 1–2 : 0 <span class="c">// 仅低
   <table>
     <thead><tr><th style="width:90px">阶段</th><th style="width:70px">周期</th><th>交付</th><th style="width:160px">完成标志</th></tr></thead>
     <tbody>
-      <tr><td><b>POC</b></td><td class="num">15 d</td><td>七个验证项，占位美术</td><td>手感与延迟达标</td></tr>
+      <tr><td><b>48h 冲刺（本次）</b></td><td class="num">2 d</td><td>桌面 Web demo 单页；5 人并行；方案 v1 + 主链路 + M1 / M2 + 性能冻结</td><td>60–90s 演示脚本两次彩排无阻塞（详见 6.9）</td></tr>
+      <tr><td><b>POC 全量（串行基线）</b></td><td class="num">18 d</td><td>七项验证，占位美术；POC-1 / 1.5 / 2 已完成</td><td>手感与延迟达标（6.10）</td></tr>
       <tr><td><b>闭环</b></td><td class="num">6 周</td><td>堆叠、剪切响应、三技能、双通道、回收、修补、引导</td><td>可完整玩 15 分钟</td></tr>
       <tr><td><b>生态</b></td><td class="num">6 周</td><td>建造、种田、生态值、树河、离线结算、回放</td><td>世界能自行变化</td></tr>
     </tbody>
   </table>
+  <p style="color:var(--ink2);font-size:13px;margin:2px 0 10px">
+    口径说明：原 6.4 逐项工时为 4+3+2+3+3+2+1 = 18 d，而原 7.2 写 15 d，二者不一致。
+    本版修订为：串行 POC 全量以 18 d 为基线；本次 48h 冲刺是 5 人并行的压缩验证，当前 POC-1 / 1.5 / 2 已完成，
+    只承诺这些已完成项，不宣称完成 POC-3 至 POC-7。该修订列入 6.11 的 D3，待确认。
+  </p>
   <table>
     <thead><tr><th style="width:150px">本期不做</th><th>原因</th></tr></thead>
     <tbody>
@@ -876,6 +1196,118 @@ rivers = eco ≥ <span class="v">60</span> ? 1–2 : 0 <span class="c">// 仅低
       <tr><td>账号、支付、皮肤</td><td>与验证无关</td></tr>
     </tbody>
   </table>
+</section>
+
+<section id="s8">
+  <div class="sec"><span class="no">08</span>
+    <h2>商业化拓展<span class="k">MONETIZATION</span></h2>
+  </div>
+
+  <p style="color:var(--ink2);font-size:14px;margin:2px 0 6px">
+    以下方向在核心循环验证通过后启动，不进入本期排期。主线只做「表达与收藏」，不碰破坏力与数值。
+  </p>
+
+  <h3><span class="n">8.1</span>原则</h3>
+  <table>
+    <thead><tr><th style="width:150px">底线</th><th>规则</th></tr></thead>
+    <tbody>
+      <tr><td><b>不卖强度</b></td><td>不售卖破坏力、冷却缩短、碎片数量、自动修补</td></tr>
+      <tr><td><b>不卖随机</b></td><td>不做抽卡、概率掉落、限时逼氪</td></tr>
+      <tr><td><b>不打断</b></td><td>不做强制插屏；激励视频只兑换主题体验，不影响操作节奏</td></tr>
+      <tr><td><b>免费完整</b></td><td>不付费也能完整体验「捏 → 砸 → 搬 → 长」与全部 P0 技能</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">8.2</span>五条产品线</h3>
+  <table>
+    <thead><tr><th style="width:120px">产品线</th><th>内容</th><th style="width:130px">售卖形态</th><th style="width:120px">参考定价</th><th style="width:90px">启动依赖</th><th style="width:44px">优先级</th></tr></thead>
+    <tbody>
+      <tr><td><b>主题材质包</b></td><td>材质、场景、太空画笔、小人装扮</td><td>单包 / 季票</td><td class="num">6–12 元 / 30–40 元</td><td>现有参数化材质</td><td class="p0">P0</td></tr>
+      <tr><td><b>声音包</b></td><td>操作 ASMR、白噪音、助眠场景</td><td>单包 / 捆绑</td><td class="num">6–18 元</td><td>音频制作</td><td class="p0">P0</td></tr>
+      <tr><td><b>分享与收藏</b></td><td>星球延时、明信片、回放导出</td><td>免费 + 付费去水印 / 高清</td><td class="num">3–6 元</td><td>录制与导出</td><td class="p1">P1</td></tr>
+      <tr><td><b>B 端联名</b></td><td>品牌星球、展陈大屏、企业减压角</td><td>项目制</td><td class="num">按项目报价</td><td>商务 + 定制</td><td class="p1">P1</td></tr>
+      <tr><td><b>轻会员</b></td><td>云存档、跨设备、每月主题、专属小人</td><td>订阅</td><td class="num">12–18 元 / 月</td><td>账号与支付</td><td class="p2">P2</td></tr>
+      <tr><td><b>实体周边</b></td><td>联名捏捏球、小人盲盒、星球摆件</td><td>授权 / 分成</td><td class="num">分成</td><td>供应链</td><td class="p2">P2</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">8.3</span>主题与材质包</h3>
+  <table>
+    <thead><tr><th style="width:110px">类型</th><th style="width:250px">内容</th><th>实现</th></tr></thead>
+    <tbody>
+      <tr><td><b>材质</b></td><td>巧克力、果冻、雪球、流沙、星空史莱姆</td><td>只改材质参数、贴图与受击粒子，不动玩法</td></tr>
+      <tr><td><b>场景</b></td><td>月球基地、海底星球、糖果星球、废土重建</td><td>换地表贴图、天空盒与生态物件</td></tr>
+      <tr><td><b>画笔</b></td><td>星座、烟花、行星环、贴纸</td><td>复用太空绘制，换笔触与生成物</td></tr>
+      <tr><td><b>装扮</b></td><td>小人服装、房屋风格</td><td>换模型与材质，不影响行为逻辑</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">CONTENT PACK</span>
+<span class="k">pack</span>     { <span class="k">id</span>, <span class="k">theme</span>, <span class="k">material</span>, <span class="k">audio</span>, <span class="k">price</span> }
+<span class="k">season</span>   { <span class="k">packs</span>[ ], <span class="k">start</span>, <span class="k">end</span> }
+<span class="c">// 内容包只改表现层，禁止写入玩法参数</span>
+  </div>
+
+  <h3><span class="n">8.4</span>声音与收藏</h3>
+  <table>
+    <thead><tr><th style="width:120px">项目</th><th style="width:230px">内容</th><th>规则</th></tr></thead>
+    <tbody>
+      <tr><td><b>操作音</b></td><td>捏、撕、爆、沙沙、气泡、踩雪</td><td>与动作同帧触发，音量可单独调</td></tr>
+      <tr><td><b>场景音</b></td><td>白噪音、雨、夜虫、低频</td><td>可与操作音叠加</td></tr>
+      <tr><td><b>助眠模式</b></td><td>暗光、低频、无 UI</td><td>独立入口，不进入主循环</td></tr>
+      <tr><td><b>星球延时</b></td><td>30 天生长记录导出视频</td><td>1080p 免费带水印，付费去水印</td></tr>
+      <tr><td><b>明信片</b></td><td>当前星球快照导出</td><td>免费 720p，付费高清</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">8.5</span>B 端与线下</h3>
+  <table>
+    <thead><tr><th style="width:130px">场景</th><th style="width:230px">做法</th><th>交付</th></tr></thead>
+    <tbody>
+      <tr><td><b>品牌联名星球</b></td><td>品牌色、产品元素做成可捏星球</td><td>H5 互动页或展会装置</td></tr>
+      <tr><td><b>互动大屏</b></td><td>手机扫码当手柄，多人轮流砸</td><td>商场、科技馆、展台</td></tr>
+      <tr><td><b>减压空间</b></td><td>课程 + 设备打包</td><td>企业 EAP、学校心理课</td></tr>
+      <tr><td><b>实体联动</b></td><td>联名捏捏球附二维码，进同款星球</td><td>玩具、零食、饮品渠道</td></tr>
+    </tbody>
+  </table>
+
+  <h3><span class="n">8.6</span>轻会员</h3>
+  <table>
+    <thead><tr><th style="width:150px">权益</th><th>说明</th></tr></thead>
+    <tbody>
+      <tr><td>云端存档</td><td>星球、生态、小人状态跨设备同步</td></tr>
+      <tr><td>每月主题</td><td>每月一个限定材质包，会员期内可用</td></tr>
+      <tr><td>专属小人</td><td>会员专属装扮与房屋，不影响行为</td></tr>
+      <tr><td>高清导出</td><td>延时视频与明信片去水印、2K 输出</td></tr>
+    </tbody>
+  </table>
+  <div class="spec"><span class="cap">MEMBERSHIP</span>
+<span class="k">free</span>    核心玩法 · 全部 P0 技能 · 基础材质
+<span class="k">member</span>  <span class="k">cloud.save</span> · <span class="k">theme.monthly</span> · <span class="k">export.hd</span> · <span class="k">minion.skin</span>
+<span class="c">// 会员不改变破坏力、冷却、碎片数量</span>
+  </div>
+
+  <h3><span class="n">8.7</span>节奏</h3>
+  <table>
+    <thead><tr><th style="width:100px">阶段</th><th style="width:100px">时间</th><th>内容</th><th style="width:150px">收入形态</th></tr></thead>
+    <tbody>
+      <tr><td><b>验证期</b></td><td class="num">0–3 月</td><td>免费打磨核心循环，不做付费</td><td>无</td></tr>
+      <tr><td><b>内容期</b></td><td class="num">3–6 月</td><td>主题材质包、声音包、分享导出</td><td>买断</td></tr>
+      <tr><td><b>增长期</b></td><td class="num">6–12 月</td><td>轻会员、B 端联名</td><td>订阅 + 项目</td></tr>
+      <tr><td><b>品牌期</b></td><td class="num">12 月+</td><td>实体周边、IP 授权</td><td>分成</td></tr>
+    </tbody>
+  </table>
+
+  <div class="dod">
+    <div class="t">ACCEPTANCE · 08</div>
+    <ul>
+      <li>付费内容只改表现层，不写入任何玩法参数</li>
+      <li>免费用户 15 分钟内可完成完整循环，不被任何付费点阻断</li>
+      <li>单个主题包从立项到上线 ≤ 2 周，复用现有材质与生态物件</li>
+      <li>分享导出成功率 ≥ 95%，失败可重试</li>
+      <li>B 端项目独立部署，不污染主版本与主存档</li>
+      <li>无抽卡、无数值售卖、无强制插屏</li>
+    </ul>
+  </div>
 </section>
 
 <div class="foot">

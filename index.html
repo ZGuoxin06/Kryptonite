@@ -18,6 +18,44 @@
   <div id="app">
     <canvas id="stage"></canvas>
 
+    <div id="start-screen" class="start-screen">
+      <div class="start-sky" aria-hidden="true"></div>
+      <div class="start-moon" aria-hidden="true"></div>
+      <main class="start-inner">
+        <svg class="start-planet" viewBox="0 0 140 140" aria-hidden="true">
+          <defs>
+            <radialGradient id="start-planet-body" cx="38%" cy="30%" r="78%">
+              <stop offset="0%" stop-color="#8fc6e6" />
+              <stop offset="55%" stop-color="#4a86b4" />
+              <stop offset="100%" stop-color="#22516f" />
+            </radialGradient>
+            <radialGradient id="start-planet-green" cx="35%" cy="30%" r="85%">
+              <stop offset="0%" stop-color="#96d18f" />
+              <stop offset="100%" stop-color="#4f9a5d" />
+            </radialGradient>
+          </defs>
+          <circle cx="70" cy="74" r="46" fill="url(#start-planet-body)" />
+          <path d="M42 58c6-11 19-17 31-14 8 2 13 8 13 15 0 9-9 13-17 10-6-2-11-1-16 3-7 5-15 0-11-14z" fill="url(#start-planet-green)" />
+          <path d="M78 92c9-4 20 0 23 8 3 9-6 15-15 12-8-2-16-12-8-20z" fill="url(#start-planet-green)" />
+          <ellipse cx="53" cy="45" rx="17" ry="10" fill="#fff" opacity=".22" transform="rotate(-28 53 45)" />
+        </svg>
+        <h1 class="start-title">捏捏星球</h1>
+        <p class="start-sub">KRYPTONITE · CLAY PLANET</p>
+        <p class="start-tagline">捏一捏，砸一砸，<br />小人会把碎片补成新的星球</p>
+        <button id="btn-start" class="start-btn" type="button">
+          <span>开始捏星球</span>
+          <small>没有目标 · 随便捏</small>
+        </button>
+        <ul class="start-keys" aria-label="操作提示">
+          <li><kbd>左键</kbd><span>堆土</span></li>
+          <li><kbd>右键</kbd><span>挖走</span></li>
+          <li><kbd>滚轮</kbd><span>缩放</span></li>
+          <li><kbd>1·2·3</kbd><span>技能</span></li>
+        </ul>
+        <p class="start-foot">粘土守恒 · 所有碎片都会被小人捡回来</p>
+      </main>
+    </div>
+
     <header class="hud-top">
       <div class="eco">
         <span class="label">ECO</span>
@@ -69,7 +107,7 @@
       <button id="btn-reset">重置星球</button>
     </footer>
 
-    <div class="cursor-hint" id="cursor-hint">点击星球，长出第一块土</div>
+    <div class="cursor-hint hide" id="cursor-hint">点击星球，长出第一块土</div>
   </div>
   <script type="module" src="./src/main.js"></script>
 </body>

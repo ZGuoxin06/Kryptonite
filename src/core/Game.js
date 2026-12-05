@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BLOB_AMOUNT, BLOB_ANGLE, MAX_FRAGMENTS, ORBIT_PERIOD } from './config.js';
 import { ClayLedger } from './ClayLedger.js';
 import { EventBus } from './EventBus.js';
+import { shearProfile } from './shear.js';
 import { Planet } from '../world/Planet.js';
 import { CameraRig } from '../world/CameraRig.js';
 import { createStars } from '../world/Stars.js';
@@ -10,6 +11,7 @@ import { SkillSystem } from '../skills/SkillSystem.js';
 import { MinionSystem } from '../minions/MinionSystem.js';
 import { Ecology } from '../ecology/Ecology.js';
 import { Hud } from '../ui/Hud.js';
+import { StartScreen } from '../ui/StartScreen.js';
 import { PointerProvider } from '../input/PointerProvider.js';
 import { GestureProvider } from '../input/GestureProvider.js';
 import { MotionProvider } from '../input/MotionProvider.js';
@@ -56,8 +58,10 @@ export class Game {
       this.ledger,
       this.bus,
       this.craters,
-      { onImpact: (skill, power) => this.onImpact(skill, power) },
     );
+
+    // 6.5 B：命中反馈统一走 bus 'impact'（与 MinionSystem / PhoneRemote 同一条事件），不再用 SkillSystem 直连回调
+    this.bus.on('impact', ({ skill, power }) => this.onImpact(skill, power));
 
     this.motion = new MotionProvider(
       `ws://${location.hostname || 'localhost'}:8787`,
@@ -71,8 +75,13 @@ export class Game {
       onReset: () => this.reset(),
     });
 
+    this.startScreen = new StartScreen({
+      onStart: () => this.hud.setHint('点击星球，长出第一块土'),
+    });
+
     this.pointer = new PointerProvider(canvas, this.camera, this.planet, this.rig, {
-      onStack: (dir) => this.stack(dir),
+      // shearRate：最近 120ms 指针位移速度（R/s），POC-2 剪切响应用；缺省按旧行为
+      onStack: (dir, shearRate) => this.stack(dir, shearRate),
       onDig: (dir) => this.dig(dir),
       onSkill: (skill, dir) => this.cast(skill, dir, 1),
       onInteract: () => this.hud.hideIntro(),
@@ -80,7 +89,11 @@ export class Game {
 
     this.clock = new THREE.Clock();
     this.hitstop = 0;
+    this._invWorldQ = new THREE.Quaternion();
     this.sourceIndex = 0;
+    /** ?demo=minion 等演示模式：暂停公转 / 覆盖相机（都为空时保持正常游戏） */
+    this.orbitPaused = false;
+    this.cameraHook = null;
 
     this.bus.on('repair', () => this.hud.setHint('小人补上了一块'));
     this.bus.on('build', ({ kind }) => {
@@ -119,15 +132,31 @@ export class Game {
     return worldDir.clone().applyQuaternion(q).normalize();
   }
 
-  stack(worldDir) {
+  /**
+   * 堆一块土。
+   * shearRate（R/s，可选）：POC-2 剪切响应。慢压 → 深而柔（宽），快击 → 浅而硬（窄）+ 泛白。
+   * 不传则保持 POC-1 的固定 blob 参数，保证 stack200 基准与旧行为逐位不回退。
+   */
+  stack(worldDir, shearRate = null) {
     if (!this.ledger.stack(1)) {
       this.hud.setHint('土核空了，等小人搬土回来');
       return;
     }
     const dir = this.toLocal(worldDir);
-    this.planet.deform(dir, BLOB_ANGLE, BLOB_AMOUNT);
+    let angle = BLOB_ANGLE;
+    let amount = BLOB_AMOUNT;
+    let shear = null;
+
+    if (shearRate != null) {
+      shear = shearProfile(shearRate);
+      angle = shear.angle;
+      amount = shear.depth;
+    }
+
+    this.planet.deform(dir, angle, amount);
+    if (shear && shear.flash > 0) this.planet.flashAt(dir, shear.flash);
     this.planet.bounce(0.012);
-    this.bus.emit('deform', { dir, amount: 1 });
+    this.bus.emit('deform', { dir, amount: 1, shear: shear ? shear.rate : 0, state: shear ? shear.state : 'legacy' });
     this.hud.setClay(this.ledger.get('surface'));
     this.hud.hideIntro();
   }
@@ -198,7 +227,7 @@ export class Game {
     this.skills.clearCooldowns();
     this.ledger.reset();
     this.hud.setClay(this.ledger.get('surface'));
-    this.hud.setEco(0);
+    // ECO 归零由 Ecology.reset() 广播 eco=0 统一刷新，避免 HUD 双写
     this.hud.setHint('星球已重置');
   }
 
@@ -219,7 +248,9 @@ export class Game {
       dt *= 0.15;
     }
 
-    this.world.rotation.y += dt * ((Math.PI * 2) / ORBIT_PERIOD);
+    if (!this.orbitPaused) this.world.rotation.y += dt * ((Math.PI * 2) / ORBIT_PERIOD);
+    this._invWorldQ.copy(this.world.quaternion).invert();
+    this.planet.viewDir.copy(this.camera.position).applyQuaternion(this._invWorldQ).normalize();
 
     this.planet.update(dt);
     this.fragments.update(dt);
@@ -227,6 +258,7 @@ export class Game {
     this.ecology.update(dt);
     this.skills.update(dt);
     this.rig.update(dt);
+    if (this.cameraHook) this.cameraHook(dt);
 
     this.hud.setCooldown('punch', this.skills.cooldownRatio('punch'));
     this.hud.setCooldown('slash', this.skills.cooldownRatio('slash'));

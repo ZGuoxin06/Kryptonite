@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070a10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>捏捏星球 · 手机手柄</title>
+  <style>
+    :root {
+      --stage: #070a10;
+      --ink: #e9e3d8;
+      --muted: #8c93a3;
+      --line: rgba(255, 255, 255, 0.08);
+      --accent: #e0966a;
+      --mint: #4e8f7c;
+      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      --serif: "Songti SC", "Source Han Serif SC", "SimSun", serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body { height: 100%; }
+    body {
+      height: 100dvh;
+      overflow: hidden;
+      background:
+        radial-gradient(120% 80% at 50% -10%, rgba(50, 80, 110, 0.28), transparent 55%),
+        radial-gradient(90% 60% at 50% 110%, rgba(70, 50, 40, 0.22), transparent 60%),
+        var(--stage);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 12px;
+      user-select: none;
+      -webkit-user-select: none;
+      display: flex;
+      flex-direction: column;
+      touch-action: none;
+    }
+    .https-banner {
+      display: block;
+      padding: calc(9px + env(safe-area-inset-top)) 16px 9px;
+      background: rgba(224, 150, 106, 0.16);
+      border-bottom: 1px solid rgba(224, 150, 106, 0.35);
+      color: #f0be97;
+      font-size: 10.5px;
+      letter-spacing: 0.06em;
+      line-height: 1.5;
+      text-align: center;
+      text-decoration: none;
+      touch-action: manipulation;
+    }
+    .https-banner.hide { display: none; }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: calc(12px + env(safe-area-inset-top)) 18px 6px;
+      font-size: 10.5px;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    #status-dot { width: 7px; height: 7px; border-radius: 50%; background: #6f7787; flex: none; }
+    #status-dot.ok { background: var(--mint); box-shadow: 0 0 8px var(--mint); }
+    #status-dot.bad { background: #c25b4a; }
+    .spacer { margin-left: auto; }
+    .metric { color: #d9d2c6; font-variant-numeric: tabular-nums; }
+    header b { color: var(--accent); font-weight: 600; }
+    #pad {
+      position: relative;
+      flex: 1;
+      margin: 8px 16px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      overflow: hidden;
+      touch-action: none;
+      background:
+        radial-gradient(130% 95% at 50% 34%, rgba(90, 150, 190, 0.14), transparent 62%),
+        rgba(255, 255, 255, 0.015);
+    }
+    #pad .planet {
+      position: absolute;
+      left: 50%;
+      top: 40%;
+      width: min(54vw, 250px);
+      aspect-ratio: 1;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background:
+        radial-gradient(closest-side at 34% 30%, rgba(150, 214, 140, 0.85), transparent 32%),
+        radial-gradient(closest-side at 68% 62%, rgba(150, 214, 140, 0.55), transparent 24%),
+        radial-gradient(circle at 36% 30%, #8fc6e6, #4a86b4 55%, #22516f 100%);
+      box-shadow: 0 0 70px rgba(90, 160, 210, 0.22), inset -20px -24px 54px rgba(0, 0, 0, 0.45);
+    }
+    #pad .planet::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: radial-gradient(closest-side at 40% 24%, rgba(255, 255, 255, 0.24), transparent 42%);
+    }
+    #pad .hint {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 12px;
+      text-align: center;
+      font-size: 10px;
+      letter-spacing: 0.16em;
+      color: #5f6674;
+    }
+    #pad .charge {
+      position: absolute;
+      left: 50%;
+      bottom: 30px;
+      width: 0;
+      height: 3px;
+      transform: translateX(-50%);
+      border-radius: 2px;
+      background: var(--accent);
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    #pad .charge.on { opacity: 0.9; }
+    #motion-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 0 18px 4px;
+    }
+    #motion-btn {
+      padding: 6px 12px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: transparent;
+      color: #8c93a3;
+      font-family: inherit;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      touch-action: manipulation;
+      cursor: pointer;
+    }
+    #motion-btn:active { border-color: var(--accent); color: #f0b68c; }
+    #motion-btn.hide { display: none; }
+    #motion-state { font-size: 10px; color: #6f7787; letter-spacing: 0.08em; }
+    #motion-state.ok { color: #8fcbb8; }
+    #motion-state.warn { color: #c9a06a; }
+    #motion-note {
+      min-height: 14px;
+      padding: 2px 18px 6px;
+      font-size: 9.5px;
+      line-height: 1.5;
+      color: #8c7a5f;
+      letter-spacing: 0.04em;
+    }
+    #move-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 2px 18px 6px;
+      font-size: 10px;
+      letter-spacing: 0.1em;
+      color: #6f7787;
+    }
+    #move-skill {
+      min-width: 74px;
+      color: #98a0af;
+      transition: color 0.15s;
+      white-space: nowrap;
+    }
+    #move-row.live #move-skill { color: var(--ink); }
+    .move-bar {
+      position: relative;
+      flex: 1;
+      height: 3px;
+      border-radius: 2px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .move-bar i {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 0;
+      border-radius: 2px;
+      background: var(--accent);
+      transition: width 0.18s ease, background 0.18s ease;
+    }
+    #move-power-text {
+      min-width: 34px;
+      text-align: right;
+      color: #d9d2c6;
+      font-variant-numeric: tabular-nums;
+    }
+    .skills {
+      display: flex;
+      gap: 10px;
+      padding: 0 16px calc(14px + env(safe-area-inset-bottom));
+    }
+    .skills button {
+      flex: 1;
+      padding: 13px 0 11px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--ink);
+      font-family: var(--serif);
+      font-size: 17px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 3px;
+      touch-action: manipulation;
+      cursor: pointer;
+      transition: transform 0.08s, border-color 0.15s, background 0.15s;
+    }
+    .skills button small { font-family: var(--mono); font-size: 9px; color: var(--muted); letter-spacing: 0.1em; }
+    .skills button:active { transform: scale(0.97); border-color: var(--accent); color: #f0b68c; background: rgba(224, 150, 106, 0.09); }
+    #flash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: #fff; z-index: 50; }
+    #ripples { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+    .ripple { position: absolute; width: 30px; height: 30px; border: 2px solid #fff; border-radius: 50%; transform: translate(-50%, -50%); }
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(88px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(7, 10, 16, 0.86);
+      border: 1px solid var(--line);
+      font-size: 10.5px;
+      letter-spacing: 0.1em;
+      opacity: 0;
+      transition: opacity 0.18s;
+      pointer-events: none;
+      z-index: 45;
+      white-space: nowrap;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <a id="https-banner" class="https-banner hide" href="./phone.html">
+    当前是 http 页面，浏览器不会提供体感 —— 点此改用 HTTPS 打开
+  </a>
+
+  <header>
+    <i id="status-dot"></i>
+    <span id="status-text">连接中…</span>
+    <span class="spacer"></span>
+    <span><b id="hits">0</b> 命中</span>
+    <span id="latency" class="metric">— ms</span>
+  </header>
+
+  <main id="pad">
+    <div class="planet" aria-hidden="true"></div>
+    <div class="charge" id="charge"></div>
+    <p class="hint">推 = 拳 · 横/竖 = 斩 · 回收 = 爆 · 点 = 捏</p>
+  </main>
+
+  <div id="motion-row">
+    <button id="motion-btn" type="button">开启体感</button>
+    <span id="motion-state">体感未开启</span>
+  </div>
+  <div id="move-row" aria-live="polite">
+    <span id="move-skill">待挥动</span>
+    <span class="move-bar"><i id="move-power"></i></span>
+    <span id="move-power-text" class="metric">—</span>
+  </div>
+  <p id="motion-note"></p>
+
+  <section class="skills">
+    <button type="button" data-skill="punch"><b>拳</b><small>或向前推</small></button>
+    <button type="button" data-skill="slash"><b>斩</b><small>或横挥</small></button>
+    <button type="button" data-skill="boom"><b>爆</b><small>或回收 / 长按</small></button>
+  </section>
+
+  <div id="flash"></div>
+  <div id="ripples"></div>
+  <div id="toast"></div>
+
+  <script type="module" src="./src/phone/controller.js"></script>
+</body>
+</html>

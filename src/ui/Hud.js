@@ -19,6 +19,8 @@ export class Hud {
       });
     });
 
+    // @deprecated 视觉占位：捏/砸/看尚未接入玩法状态，实际动作由输入通道决定。
+    // 保留协作者 UI 意图，待 W5 决定接模式机或移除；不在本次接口清理中删 UI。
     this.modeButtons = Array.from(document.querySelectorAll('.mode'));
     for (const btn of this.modeButtons) {
       btn.addEventListener('click', () => {

@@ -22,6 +22,7 @@ export class PointerProvider {
     this.lastX = 0;
     this.lastY = 0;
     this.lastStackAt = 0;
+    this.moveSamples = []; // 最近 120ms 指针位置，用于 POC-2 剪切率
 
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
@@ -59,7 +60,7 @@ export class PointerProvider {
       const p = this.pick();
       if (p) {
         this.stacking = true;
-        this.handlers.onStack(p.normalize());
+        this.handlers.onStack(p.normalize(), this.shearRate());
       } else {
         this.orbiting = true;
       }
@@ -72,6 +73,10 @@ export class PointerProvider {
 
   onMove = (e) => {
     this.updateNdc(e);
+    const now = performance.now();
+    this.moveSamples.push({ t: now, x: e.clientX, y: e.clientY });
+    while (this.moveSamples.length > 2 && now - this.moveSamples[0].t > 120) this.moveSamples.shift();
+
     const dx = e.clientX - this.lastX;
     const dy = e.clientY - this.lastY;
     this.lastX = e.clientX;
@@ -83,12 +88,11 @@ export class PointerProvider {
     }
 
     if (this.stacking) {
-      const now = performance.now();
       if (now - this.lastStackAt < STACK_INTERVAL) return;
       const p = this.pick();
       if (p) {
         this.lastStackAt = now;
-        this.handlers.onStack(p.normalize());
+        this.handlers.onStack(p.normalize(), this.shearRate());
       }
     }
   };
@@ -113,6 +117,29 @@ export class PointerProvider {
     else if (e.key === '2') this.handlers.onSkill('slash', this.pointerDir());
     else if (e.key === '3') this.handlers.onSkill('boom', this.pointerDir());
   };
+
+  /**
+   * 最近 120ms 指针屏幕位移 → 球面剪切率（R/s）。
+   * 静止 / 无样本 → 0（软态）；快速拖拽 → 高值（增稠）。
+   * 换算：世界单位/像素 ≈ 2·tan(fov/2)·相机距离 / 画布高度，R = 1。
+   */
+  shearRate() {
+    const s = this.moveSamples;
+    if (s.length < 2) return 0;
+    const now = performance.now();
+    while (s.length > 2 && now - s[0].t > 120) s.shift();
+    const a = s[0];
+    const b = s[s.length - 1];
+    if (now - b.t > 120) return 0;
+    const dt = (b.t - a.t) / 1000;
+    if (dt <= 0.008) return 0;
+    const px = Math.hypot(b.x - a.x, b.y - a.y);
+    if (px < 0.5) return 0;
+    const fov = (this.camera.fov * Math.PI) / 180;
+    const worldPerPx =
+      (2 * Math.tan(fov / 2) * this.camera.position.length()) / Math.max(1, this.canvas.clientHeight);
+    return (px / dt) * worldPerPx;
+  }
 
   updateNdc(e) {
     const r = this.canvas.getBoundingClientRect();

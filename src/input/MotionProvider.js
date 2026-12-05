@@ -1,7 +1,7 @@
 /**
- * 手机体感通道（骨架）。
- * 手机端通过 WebSocket 发送 { skill, power }，电脑端在此接收。
- * 协议：ws://<host>:8787
+ * @deprecated 手机生产通道已统一为 PhoneRemote + phone.html（server.mjs /api/events SSE）。
+ * 本文件仅保留 8787 端口 WebSocket 兼容骨架，供旧客户端/演示对照；不再新增接入。
+ * 是否移除由 W1 输入 Owner 协调，当前保留 HUD 输入源循环行为不变。
  */
 export class MotionProvider {
   constructor(url, onAction) {

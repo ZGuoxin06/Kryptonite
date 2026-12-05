@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>非牛顿流体球 · 慢压软 / 快击硬</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1016; }
+  canvas { display: block; }
+  .hud {
+    position: absolute; left: 22px; bottom: 20px; z-index: 2; pointer-events: none;
+    font: 13px/1.75 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #cfe3ef; text-shadow: 0 1px 4px rgba(0,0,0,.7);
+  }
+  .hud b { font-weight: 500; color: #eaf7ff; }
+  .dim { color: #7d94a4; }
+  .panel {
+    position: absolute; right: 22px; top: 20px; z-index: 2; pointer-events: none;
+    min-width: 208px; padding: 14px 16px; border-radius: 12px;
+    background: rgba(10, 18, 26, .62); border: 1px solid rgba(120, 170, 200, .22);
+    font: 12px/1.85 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    color: #b9d2e0; backdrop-filter: blur(6px);
+  }
+  .panel .row { display: flex; justify-content: space-between; gap: 18px; }
+  .panel .k { color: #74909f; }
+  .panel .v { color: #eaf7ff; font-variant-numeric: tabular-nums; }
+  .panel .state { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(120,170,200,.18); }
+  .panel .state b { font-weight: 500; }
+  .fluid b { color: #6fd3b0; }
+  .visco b { color: #e6c46a; }
+  .hard b { color: #ff8f7a; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../../vendor/three.module.js" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="panel" id="panel">
+  <div class="row"><span class="k">剪切速率</span><span class="v"><em id="rate">0.00</em> R/s</span></div>
+  <div class="row"><span class="k">凹陷深度</span><span class="v"><em id="depth">0.000</em> R</span></div>
+  <div class="row"><span class="k">回弹剩余</span><span class="v"><em id="refill">—</em></span></div>
+  <div class="state" id="state"><span class="k">状态</span> <b id="stateName">静置</b></div>
+</div>
+<div class="hud">
+  <b>慢慢按住</b> 软而深 · <b>快速点一下</b> 硬而浅 + 泛白<br />
+  <span class="dim">按住不动 = 极慢剪切；按住拖动 = 中等剪切；松手后表面缓慢自流平</span>
+</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
