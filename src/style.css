@@ -297,19 +297,14 @@ body.start-open .hud-bottom {
 }
 
 .start-title {
-  margin-top: 4px;
-  font-family: "YouYuan", "幼圆", "STYuanti SC", "Yuanti SC", "Microsoft YaHei", sans-serif;
-  font-size: clamp(54px, 8.5vw, 98px);
-  font-weight: 900;
-  line-height: 1.06;
-  letter-spacing: 0.08em;
-  color: #f7e8d2;
-  text-shadow:
-    0 2px 0 #e3c39a,
-    0 4px 0 #d3a97c,
-    0 7px 0 #a9764f,
-    0 10px 0 #7f5334,
-    0 22px 46px rgba(0, 0, 0, 0.65);
+  margin: 6px 0 0;
+  line-height: 0;
+}
+
+.start-logo {
+  width: clamp(320px, 48vw, 540px);
+  height: auto;
+  overflow: visible;
 }
 
 .start-sub {
@@ -436,7 +431,7 @@ body.start-open .hud-bottom {
 @media (max-width: 640px) {
   .start-moon { width: 52px; height: 52px; top: 10%; right: 8%; }
   .start-planet { width: 92px; height: 92px; }
-  .start-title { letter-spacing: 0.05em; }
+  .start-logo { width: min(340px, 86vw); }
   .start-btn { width: min(320px, 78vw); padding: 15px 20px 17px; font-size: 17px; }
   .start-keys { margin-top: 26px; gap: 8px; }
   .start-keys li { padding: 8px 11px; font-size: 10px; }
@@ -445,7 +440,8 @@ body.start-open .hud-bottom {
 
 @media (max-height: 700px) {
   .start-planet { width: 84px; height: 84px; }
-  .start-title { font-size: clamp(42px, 7.4vh, 76px); margin-top: 0; }
+  .start-logo { width: clamp(240px, 38vh, 420px); }
+  .start-title { margin-top: 0; }
   .start-tagline { margin-top: 12px; line-height: 1.7; }
   .start-btn { margin-top: 22px; }
   .start-keys { margin-top: 22px; }

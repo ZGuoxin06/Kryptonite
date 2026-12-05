@@ -39,7 +39,29 @@
           <path d="M78 92c9-4 20 0 23 8 3 9-6 15-15 12-8-2-16-12-8-20z" fill="url(#start-planet-green)" />
           <ellipse cx="53" cy="45" rx="17" ry="10" fill="#fff" opacity=".22" transform="rotate(-28 53 45)" />
         </svg>
-        <h1 class="start-title">捏捏星球</h1>
+        <h1 class="start-title" aria-label="捏捏星球">
+          <svg class="start-logo" viewBox="0 0 584 180" role="img" aria-hidden="true">
+            <defs>
+              <linearGradient id="start-logo-gold" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#ffe98f" />
+                <stop offset="48%" stop-color="#ffd34d" />
+                <stop offset="100%" stop-color="#f2a91f" />
+              </linearGradient>
+              <filter id="start-logo-wobble" x="-12%" y="-22%" width="124%" height="150%">
+                <feTurbulence type="fractalNoise" baseFrequency="0.028 0.045" numOctaves="2" seed="9" result="noise" />
+                <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G" result="wobbled" />
+                <feDropShadow in="wobbled" dx="0" dy="10" stdDeviation="9" flood-color="#120a02" flood-opacity="0.5" />
+              </filter>
+            </defs>
+            <g filter="url(#start-logo-wobble)">
+              <text x="292" y="132" text-anchor="middle" font-family="'YouYuan','幼圆','STYuanti SC','Microsoft YaHei',sans-serif" font-size="116" font-weight="900" letter-spacing="8" rotate="4 -3 3 -5" fill="url(#start-logo-gold)" stroke="#7c4708" stroke-width="10" stroke-linejoin="round" paint-order="stroke">捏捏星球</text>
+            </g>
+            <g fill="#ffd75d" stroke="#7c4708" stroke-width="3" stroke-linejoin="round" opacity="0.95">
+              <path d="M40 44l7 16 17 2-13 12 4 17-15-9-15 9 4-17-13-12 17-2z" />
+              <path d="M546 118l5 12 13 1-10 9 3 13-11-7-12 7 3-13-10-9 13-1z" />
+            </g>
+          </svg>
+        </h1>
         <p class="start-sub">KRYPTONITE · CLAY PLANET</p>
         <p class="start-tagline">捏一捏，砸一砸，<br />小人会把碎片补成新的星球</p>
         <button id="btn-start" class="start-btn" type="button">

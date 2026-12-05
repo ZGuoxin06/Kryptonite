@@ -47,7 +47,7 @@ export const SKILLS = {
 
 /** 小人 */
 export const MINION_COUNT = 9;
-export const MINION_SPEED = 0.55; // 弧度 / 秒
+export const MINION_SPEED = 0.1833; // 弧度 / 秒（原 0.55 的 1/3，慢悠悠行动）
 export const MAX_FRAGMENTS = 60;
 
 /**
@@ -69,7 +69,7 @@ export const MINION_RAGDOLL = {
   hitPower: 0.18, // 随技能威力追加
   minTime: 1.4, // 倒地时长
   maxTime: 2.0,
-  getup: 0.55, // 爬起过渡，总时长 < 3s（4.2 验收）
+  getup: 0.9, // 爬起过渡（放慢、软化），总时长 < 3s（4.2 验收）
   fling: 0.8, // 沿切向被击飞的初速（rad/s）
   flingPower: 1.2, // 随技能威力追加
   hop: 0.42, // 击飞离地初速（R/s）

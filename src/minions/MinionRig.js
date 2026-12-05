@@ -213,26 +213,39 @@ export function applyPose(rig, targets, dt) {
   const s = rig.state;
   const k = Math.min(dt, 0.04);
 
-  springTo(s, 'lean', targets.lean, 18, 7.5, k);
-  springTo(s, 'roll', targets.roll, 18, 7.5, k);
-  springTo(s, 'yaw', targets.yaw || 0, 16, 8, k);
-  springTo(s, 'headX', targets.headX || 0, 24, 9, k);
-  springTo(s, 'headZ', targets.headZ || 0, 24, 9, k);
+  // 身体/头/手臂：更软的弹簧，缓入缓出并带松弛过冲
+  springTo(s, 'lean', targets.lean, 10, 4.5, k);
+  springTo(s, 'roll', targets.roll, 10, 4.5, k);
+  springTo(s, 'yaw', targets.yaw || 0, 9, 4.5, k);
+  springTo(s, 'headX', targets.headX || 0, 14, 6, k);
+  springTo(s, 'headZ', targets.headZ || 0, 14, 6, k);
 
-  springTo(s, 'axl', targets.axl, 28, 9, k);
-  springTo(s, 'axr', targets.axr, 28, 9, k);
-  springTo(s, 'azl', targets.azl, 24, 8.5, k);
-  springTo(s, 'azr', targets.azr, 24, 8.5, k);
-  springTo(s, 'elbL', targets.elbL ?? -0.16, 30, 10, k);
-  springTo(s, 'elbR', targets.elbR ?? -0.16, 30, 10, k);
+  springTo(s, 'axl', targets.axl, 20, 6.5, k);
+  springTo(s, 'axr', targets.axr, 20, 6.5, k);
+  springTo(s, 'azl', targets.azl, 18, 5.5, k);
+  springTo(s, 'azr', targets.azr, 18, 5.5, k);
+  springTo(s, 'elbL', targets.elbL ?? -0.16, 22, 7, k);
+  springTo(s, 'elbR', targets.elbR ?? -0.16, 22, 7, k);
 
-  springTo(s, 'lxl', targets.lxl, 28, 9, k);
-  springTo(s, 'lxr', targets.lxr, 28, 9, k);
-  springTo(s, 'lzl', targets.lzl, 24, 8.5, k);
-  springTo(s, 'lzr', targets.lzr, 24, 8.5, k);
-  springTo(s, 'kneeL', targets.kneeL ?? 0.08, 30, 10, k);
-  springTo(s, 'kneeR', targets.kneeR ?? 0.08, 30, 10, k);
-  springTo(s, 'squash', targets.squash, 70, 13, k);
+  // 腿在真正行走时用快速低通跟随步态（脚不滑行）；停下后回到软弹簧
+  if (targets.walking) {
+    const legK = 1 - Math.exp(-14 * k);
+    fastTo(s, 'lxl', targets.lxl, legK);
+    fastTo(s, 'lxr', targets.lxr, legK);
+    fastTo(s, 'lzl', targets.lzl, legK);
+    fastTo(s, 'lzr', targets.lzr, legK);
+    fastTo(s, 'kneeL', targets.kneeL ?? 0.08, legK);
+    fastTo(s, 'kneeR', targets.kneeR ?? 0.08, legK);
+  } else {
+    springTo(s, 'lxl', targets.lxl, 24, 7.5, k);
+    springTo(s, 'lxr', targets.lxr, 24, 7.5, k);
+    springTo(s, 'lzl', targets.lzl, 20, 6, k);
+    springTo(s, 'lzr', targets.lzr, 20, 6, k);
+    springTo(s, 'kneeL', targets.kneeL ?? 0.08, 26, 8, k);
+    springTo(s, 'kneeR', targets.kneeR ?? 0.08, 26, 8, k);
+  }
+
+  springTo(s, 'squash', targets.squash, 50, 10, k);
 
   const sq = clamp(s.squash, 0.55, 1.35);
   const inv = 1 / Math.sqrt(sq);
@@ -291,6 +304,11 @@ export function resetRig(rig) {
     leg.root.rotation.set(0, 0, 0);
     leg.knee.rotation.set(0, 0, 0);
   }
+}
+
+function fastTo(state, key, target, k) {
+  state[key] += (target - state[key]) * k;
+  state[key + 'V'] = 0;
 }
 
 /** 一维弹簧-阻尼节点（积分稳定，dt 上限 40ms） */

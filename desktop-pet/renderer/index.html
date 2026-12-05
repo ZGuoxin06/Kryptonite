@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kryptonite Pet</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    }
+
+    body.preview {
+      background: radial-gradient(circle at 50% 38%, #2c2a92 0%, #130c7e 62%, #0d0860 100%);
+    }
+
+    .pet {
+      position: relative;
+      width: 280px;
+      height: 280px;
+      cursor: grab;
+      -webkit-app-region: no-drag;
+    }
+    .pet.holding { cursor: grabbing; }
+
+    .float {
+      position: absolute;
+      inset: 0;
+      animation: float 4.8s ease-in-out infinite;
+    }
+
+    .earth-wrap {
+      position: absolute;
+      inset: 0;
+      transform-origin: 50% 60%;
+      transition: transform 0.18s ease;
+    }
+    .pet:hover .earth-wrap { transform: scale(1.03); }
+    .earth-wrap.squish { animation: squish 0.5s ease; }
+
+    .earth {
+      display: block;
+      width: 100%;
+      height: 100%;
+      filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.28));
+      pointer-events: none;
+    }
+
+    .shadow {
+      position: absolute;
+      left: 50%;
+      bottom: 6px;
+      width: 150px;
+      height: 20px;
+      transform: translateX(-50%);
+      background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.35), rgba(0, 0, 0, 0) 70%);
+      filter: blur(3px);
+      animation: shadow-pulse 4.8s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    .bubble {
+      position: absolute;
+      z-index: 6;
+      left: 50%;
+      top: 6px;
+      transform: translate(-50%, 8px) scale(0.9) rotate(-2deg);
+      max-width: 210px;
+      padding: 7px 14px;
+      border: 3px solid #1a142b;
+      border-radius: 15px 19px 14px 17px / 17px 13px 19px 15px;
+      background: #fff7e8;
+      color: #241333;
+      font-size: 13px;
+      font-weight: 900;
+      line-height: 1.45;
+      letter-spacing: 0.04em;
+      text-align: center;
+      white-space: nowrap;
+      box-shadow: 0 5px 0 rgba(26, 20, 43, 0.25);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+    }
+    .bubble::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: -9px;
+      width: 12px;
+      height: 12px;
+      background: #fff7e8;
+      border-right: 3px solid #1a142b;
+      border-bottom: 3px solid #1a142b;
+      transform: translateX(-50%) rotate(45deg);
+    }
+    .bubble.show {
+      opacity: 1;
+      transform: translate(-50%, 0) scale(1) rotate(-2deg);
+    }
+    .bubble.hint { white-space: normal; }
+
+    .menu {
+      position: absolute;
+      z-index: 12;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -42%) rotate(-1deg);
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      padding: 7px;
+      border: 3px solid #1a142b;
+      border-radius: 13px 17px 12px 16px / 16px 12px 17px 13px;
+      background: #fff7e8;
+      box-shadow: 0 6px 0 rgba(26, 20, 43, 0.25);
+    }
+    .menu.show { display: flex; }
+    .menu button {
+      border: 0;
+      background: transparent;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 900;
+      color: #241333;
+      padding: 7px 10px;
+      text-align: left;
+      white-space: nowrap;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .menu button:hover { background: rgba(255, 209, 77, 0.55); }
+
+    .spark {
+      position: absolute;
+      z-index: 2;
+      pointer-events: none;
+      filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.25));
+      animation: twinkle 3.6s ease-in-out infinite;
+    }
+    .s1 { left: 8px; top: 66px; width: 22px; }
+    .s2 { right: 4px; top: 156px; width: 16px; animation-delay: 1.1s; }
+    .s3 { left: 36px; bottom: 26px; width: 12px; animation-delay: 2s; }
+
+    .particle {
+      position: fixed;
+      z-index: 8;
+      pointer-events: none;
+      font-weight: 900;
+      animation: pop 0.75s ease-out forwards;
+      will-change: transform, opacity;
+    }
+
+    @keyframes float {
+      0%, 100% { transform: translateY(2px) rotate(-1.2deg); }
+      50% { transform: translateY(-10px) rotate(1.2deg); }
+    }
+    @keyframes shadow-pulse {
+      0%, 100% { transform: translateX(-50%) scale(1); opacity: 0.9; }
+      50% { transform: translateX(-50%) scale(0.86); opacity: 0.65; }
+    }
+    @keyframes squish {
+      0% { transform: scale(1); }
+      30% { transform: scale(1.12, 0.82) rotate(-2deg); }
+      65% { transform: scale(0.95, 1.06) rotate(1deg); }
+      100% { transform: scale(1); }
+    }
+    @keyframes twinkle {
+      0%, 100% { opacity: 0.55; transform: scale(0.9) rotate(-4deg); }
+      50% { opacity: 1; transform: scale(1.1) rotate(4deg); }
+    }
+    @keyframes pop {
+      0% { transform: translate(-50%, -50%) scale(0.4); opacity: 1; }
+      70% { opacity: 1; }
+      100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.05); opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="pet" id="pet">
+    <div class="bubble hint" id="bubble"><span id="bubble-text">拖我 · 捏我<br />右键退出</span></div>
+    <div class="menu" id="menu">
+      <button type="button" data-action="top">切换置顶</button>
+      <button type="button" data-action="quit">退出桌宠</button>
+    </div>
+
+    <div class="float">
+      <div class="earth-wrap" id="earth-wrap">
+        <svg class="earth" viewBox="0 0 300 300" aria-hidden="true">
+          <defs>
+            <radialGradient id="ocean" cx="35%" cy="28%" r="80%">
+              <stop offset="0%" stop-color="#c9ecfb" />
+              <stop offset="55%" stop-color="#8cc4e8" />
+              <stop offset="100%" stop-color="#6ba6d2" />
+            </radialGradient>
+            <linearGradient id="land" x1="0" y1="0" x2="0.4" y2="1">
+              <stop offset="0%" stop-color="#96d276" />
+              <stop offset="100%" stop-color="#6fb257" />
+            </linearGradient>
+            <filter id="rough" x="-16%" y="-16%" width="132%" height="132%">
+              <feTurbulence type="fractalNoise" baseFrequency="0.02 0.035" numOctaves="2" seed="8" result="n" />
+              <feDisplacementMap in="SourceGraphic" in2="n" scale="5" xChannelSelector="R" yChannelSelector="G" />
+            </filter>
+            <filter id="grain">
+              <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" result="t" />
+              <feColorMatrix in="t" type="saturate" values="0" result="g" />
+              <feComposite in="g" in2="SourceAlpha" operator="in" />
+            </filter>
+          </defs>
+
+          <g filter="url(#rough)">
+            <circle cx="150" cy="152" r="102" fill="url(#ocean)" stroke="#1a142b" stroke-width="8" />
+
+            <path d="M165 82 C200 70 232 88 240 120 C248 152 228 180 198 178 C168 176 154 152 154 130 C154 108 152 92 165 82 Z" fill="url(#land)" stroke="#3b6b31" stroke-width="4.5" opacity="0.94" />
+            <path d="M75 128 C92 100 128 104 138 130 C148 158 132 184 105 184 C78 184 58 156 75 128 Z" fill="url(#land)" stroke="#3b6b31" stroke-width="4.5" opacity="0.94" />
+            <path d="M115 215 C138 196 178 200 188 226 C198 244 176 252 154 249 C130 246 100 232 115 215 Z" fill="url(#land)" stroke="#3b6b31" stroke-width="4.5" opacity="0.94" />
+            <path d="M180 190 C195 180 212 186 216 202 C220 218 202 228 190 220 C178 212 170 200 180 190 Z" fill="url(#land)" stroke="#3b6b31" stroke-width="4.5" opacity="0.94" />
+
+            <g fill="#b2e293" opacity="0.75">
+              <ellipse cx="196" cy="112" rx="26" ry="14" transform="rotate(-14 196 112)" />
+              <ellipse cx="100" cy="136" rx="17" ry="9" transform="rotate(10 100 136)" />
+              <ellipse cx="152" cy="232" rx="22" ry="9" transform="rotate(-6 152 232)" />
+            </g>
+
+            <path d="M104 116 q28 -22 58 -10 q22 10 10 26" fill="none" stroke="#eaf8ff" stroke-width="10" stroke-linecap="round" opacity="0.45" />
+            <path d="M110 136 q24 -8 44 -2" fill="none" stroke="#eaf8ff" stroke-width="7" stroke-linecap="round" opacity="0.33" />
+            <path d="M72 208 q16 10 30 4" fill="none" stroke="#eaf8ff" stroke-width="6" stroke-linecap="round" opacity="0.3" />
+            <path d="M216 236 q14 6 24 0" fill="none" stroke="#eaf8ff" stroke-width="6" stroke-linecap="round" opacity="0.3" />
+
+            <path d="M190 196 L204 212 L196 222 L214 238 L206 248 L222 256" fill="none" stroke="#1a142b" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" />
+            <path d="M190 196 L204 212 L196 222 L214 238 L206 248 L222 256" fill="none" stroke="#ff9a3c" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" />
+            <circle cx="222" cy="258" r="2.6" fill="#ffe14d" />
+            <circle cx="196" cy="214" r="2" fill="#ffe14d" />
+          </g>
+
+          <circle cx="150" cy="152" r="97" fill="#808080" filter="url(#grain)" opacity="0.16" style="mix-blend-mode: overlay" />
+
+          <g stroke="#f7f3e8" stroke-width="5" stroke-linecap="round" opacity="0.85" fill="none">
+            <path d="M50 82 l-14 -18" />
+            <path d="M258 66 l16 -14" />
+            <path d="M264 198 l14 10" />
+            <path d="M118 272 l10 14" />
+          </g>
+          <g stroke="#1a142b" stroke-width="3" stroke-linejoin="round" filter="url(#rough)">
+            <path d="M64 62 l2.5 7 7 1 -5.5 5 1.8 7 -5.8 -4 -5.6 4 1.6 -7 -5 -5 7 -1z" fill="#ffe14d" />
+            <path d="M236 150 l2 5.5 5.5 1 -4.5 4 1.5 5.5 -4.5 -3 -4.5 3 1.5 -5.5 -4 -4 5.5 -1z" fill="#a8e08c" />
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <div class="shadow"></div>
+
+    <svg class="spark s1" viewBox="0 0 24 24"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z" fill="#ffe14d" stroke="#1a142b" stroke-width="1.6" stroke-linejoin="round" /></svg>
+    <svg class="spark s2" viewBox="0 0 24 24"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z" fill="#a8e08c" stroke="#1a142b" stroke-width="1.6" stroke-linejoin="round" /></svg>
+    <svg class="spark s3" viewBox="0 0 24 24"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z" fill="#9fd4ef" stroke="#1a142b" stroke-width="1.6" stroke-linejoin="round" /></svg>
+  </div>
+
+  <script>
+    const api = window.petAPI || null;
+    const pet = document.querySelector('#pet');
+    const earthWrap = document.querySelector('#earth-wrap');
+    const bubble = document.querySelector('#bubble');
+    const bubbleText = document.querySelector('#bubble-text');
+    const menu = document.querySelector('#menu');
+
+    if (new URLSearchParams(location.search).has('preview')) {
+      document.body.classList.add('preview');
+    }
+
+    const messages = ['捏~', '咕噜~', '好舒服！', '再来一下！', '啵！', '别戳啦~'];
+    const colors = ['#ffe14d', '#a8e08c', '#9fd4ef', '#ff9a3c', '#fff7e8'];
+    let dragging = false;
+    let moved = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let bubbleTimer = 0;
+
+    function showBubble(text, isHint = false, ms = 1700) {
+      bubbleText.innerHTML = text;
+      bubble.classList.toggle('hint', isHint);
+      bubble.classList.add('show');
+      clearTimeout(bubbleTimer);
+      bubbleTimer = setTimeout(() => bubble.classList.remove('show'), ms);
+    }
+
+    function burst(x, y, count = 7) {
+      for (let i = 0; i < count; i++) {
+        const p = document.createElement('span');
+        p.className = 'particle';
+        p.textContent = Math.random() > 0.5 ? '✦' : '•';
+        p.style.left = x + 'px';
+        p.style.top = y + 'px';
+        p.style.color = colors[Math.floor(Math.random() * colors.length)];
+        p.style.fontSize = 10 + Math.random() * 8 + 'px';
+        const angle = Math.random() * Math.PI * 2;
+        const dist = 24 + Math.random() * 40;
+        p.style.setProperty('--dx', Math.cos(angle) * dist + 'px');
+        p.style.setProperty('--dy', Math.sin(angle) * dist - 10 + 'px');
+        document.body.appendChild(p);
+        setTimeout(() => p.remove(), 800);
+      }
+    }
+
+    function react(x, y) {
+      earthWrap.classList.remove('squish');
+      void earthWrap.offsetWidth;
+      earthWrap.classList.add('squish');
+      setTimeout(() => earthWrap.classList.remove('squish'), 520);
+      showBubble(messages[Math.floor(Math.random() * messages.length)]);
+      burst(x, y);
+    }
+
+    pet.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      if (e.target.closest('.menu')) return;
+      dragging = true;
+      moved = 0;
+      lastX = e.screenX;
+      lastY = e.screenY;
+      pet.classList.add('holding');
+      try { pet.setPointerCapture(e.pointerId); } catch {}
+      if (api) api.dragStart();
+    });
+
+    pet.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      moved += Math.hypot(e.screenX - lastX, e.screenY - lastY);
+      lastX = e.screenX;
+      lastY = e.screenY;
+      if (api) api.dragMove();
+    });
+
+    function endDrag(e) {
+      if (!dragging) return;
+      dragging = false;
+      pet.classList.remove('holding');
+      try { pet.releasePointerCapture(e.pointerId); } catch {}
+      if (api) api.dragEnd();
+      if (moved < 6) react(e.clientX, e.clientY);
+    }
+
+    pet.addEventListener('pointerup', endDrag);
+    pet.addEventListener('pointercancel', endDrag);
+
+    pet.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      menu.classList.add('show');
+    });
+
+    menu.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    menu.addEventListener('click', (e) => {
+      const action = e.target.closest('button')?.dataset.action;
+      if (action === 'top') {
+        if (api) api.toggleTop();
+        showBubble('已切换置顶', true, 1300);
+      } else if (action === 'quit') {
+        if (api) api.quit();
+        else showBubble('预览模式不能退出', true, 1300);
+      }
+      menu.classList.remove('show');
+    });
+
+    document.addEventListener('pointerdown', (e) => {
+      if (!menu.contains(e.target)) menu.classList.remove('show');
+    });
+
+    setTimeout(() => showBubble('拖我 · 捏我<br />右键退出', true, 4200), 700);
+  </script>
+</body>
+</html>

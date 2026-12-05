@@ -69,8 +69,10 @@ export class MinionSystem {
       targetDir: dir.clone(),
       timer: 0,
       carry: null,
-      wander: 2 + Math.random() * 2,
+      wander: 4 + Math.random() * 3,
       phase: Math.random() * TAU,
+      walkPhase: Math.random() * TAU,
+      swaySeed: Math.random() * TAU,
       squashHold: 0,
       pendingDrop: false,
       air: { active: false, phase: 'up', t: 0, vel: new THREE.Vector3() },
@@ -173,7 +175,7 @@ export class MinionSystem {
     }
 
     for (const m of this.minions) {
-      m.phase += dt;
+      m.phase += dt * 0.45; // 全体姿态节奏放慢（呼吸/欢呼/飞行/建造）
       if (m.squashHold > 0) m.squashHold -= dt;
 
       if (m.pendingDrop) {
@@ -185,7 +187,7 @@ export class MinionSystem {
         case 'idle': {
           m.timer -= dt;
           if (m.timer <= 0) {
-            m.wander = 2.5 + Math.random() * 2.5;
+            m.wander = 4 + Math.random() * 3;
             m.timer = m.wander;
             m.targetDir = m.dir
               .clone()
@@ -261,7 +263,7 @@ export class MinionSystem {
             m.squashHold = 0.14;
             bus.emit('repair', { dir: m.dir.clone() });
             m.state = 'cheer';
-            m.timer = 0.9;
+            m.timer = 1.3;
           }
           break;
         }
@@ -344,7 +346,7 @@ export class MinionSystem {
     _face.copy(m.targetDir).addScaledVector(m.dir, -m.targetDir.dot(m.dir));
     if (_face.lengthSq() < 1e-8) return;
     _face.normalize();
-    m.faceDir.lerp(_face, 1 - Math.exp(-10 * dt));
+    m.faceDir.lerp(_face, 1 - Math.exp(-4.5 * dt));
     m.faceDir.addScaledVector(m.dir, -m.faceDir.dot(m.dir));
     if (m.faceDir.lengthSq() < 1e-8) m.faceDir.copy(_face);
     else m.faceDir.normalize();
@@ -412,6 +414,8 @@ export class MinionSystem {
     if (angle < 0.002) return;
     const step = Math.min(angle, MINION_SPEED * dt);
     m.dir.lerp(m.targetDir, step / angle).normalize();
+    // 步态按实际位移推进：慢速时步频同步变慢，脚不滑行
+    m.walkPhase += step * 50;
   }
 
   place(m) {
@@ -499,6 +503,8 @@ export class MinionSystem {
       m.rag.spin = 0;
       m.rag.flail = 0;
       m.radius = MINION_FLIGHT.ground;
+      m.walkPhase = Math.random() * TAU;
+      m.swaySeed = Math.random() * TAU;
       m.dir.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();
       m.targetDir.copy(m.dir);
       tangentOf(m.dir, m.faceDir);
