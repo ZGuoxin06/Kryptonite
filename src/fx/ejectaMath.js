@@ -16,16 +16,16 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export const EJECTA = {
   /** 碎石总体积 / 坑体积（同一配比适用于所有技能，保证「同尺寸=同质量」） */
-  volRatio: 1.373e-4, // 与 countMeanSize 同步缩到 0.65³：块数/总质量不变，单块视觉尺寸 0.65×
+  volRatio: 1.08e-4, // 相对最初 0.6×（此前 0.65×）同步 ×0.6³：块数/总质量不变，单块视觉尺寸 0.6×
   /** 质量标定：每 1 R³ 炸掉的土折合多少黏土单位（与 ClayLedger 同一货币） */
   massPerR3: 1.6,
   minCraterVolume: 1e-5, // R³，太小的坑不出实体石块（只出尘）
-  chunkMinR: 0.0039, // 碎屑级下限（0.65×）：单块最小缩放半径（R）
-  chunkMaxR: 0.0247, // 上限同步缩小（0.65×）：大块也变成小碎石，总量仍由坑体积守恒
+  chunkMinR: 0.0036, // 碎屑级下限（最初 0.6×）：单块最小缩放半径（R）
+  chunkMaxR: 0.0228, // 上限同步缩小（0.6×）：大块也变成小碎石，总量仍由坑体积守恒
   shapeFill: 0.55, // 体积代理系数（几何非实心球的填充率）
   countMin: 4,
   countMax: 160, // 与 MAX_FRAGMENTS 对齐：每块落地都是可被小人搬运的实体
-  countMeanSize: 0.0117, // 平均块径缩到 0.65×；volRatio 同步 ×0.65³，块数仍约 40–70
+  countMeanSize: 0.0108, // 平均块径为最初的 0.6×（此前 0.65×）；volRatio 同步 ×0.6³，块数不变
   poolMax: 320, // 飞行碎石 InstancedMesh 池（所有爆发共享，落地即腾位；≥2 次满爆发）
   gravity: 3.4, // R/s²（旧基准），Ejecta 内部按星球半径/慢放系数换算
   drag: 0.018, // 基础低阻力：先稳定绕行，落地段由 Ejecta 渐进加大

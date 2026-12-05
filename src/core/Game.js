@@ -127,15 +127,6 @@ export class Game {
     this.orbitPaused = false;
     this.cameraHook = null;
 
-    /** 连续捏爆计数：10 秒内捏爆 3 次，整颗星球炸成碎片 */
-    this._shattered = false;
-    this._gathering = false;
-    this._gatherAt = 0;
-    this._burstCount = 0;
-    this._lastBurstAt = 0;
-    /** 捏爆前的形状快照：重聚后恢复成捏爆前的样子 */
-    this._preShape = null;
-
     this.bus.on('repair', () => this.hud.setHint('小人补上了一块'));
     this.bus.on('build', ({ kind }) => {
       if (kind === 'farm') this.hud.setHint('小人开垦了一块田');
@@ -190,7 +181,6 @@ export class Game {
    * 不传则保持 POC-1 的固定 blob 参数，保证 stack200 基准与旧行为逐位不回退。
    */
   stack(worldDir, shearRate = null, opts = {}) {
-    if (this._shattered) return;
     if (!this.ledger.stack(1)) {
       this.hud.setHint('土核空了，等小人搬土回来');
       return;
@@ -227,7 +217,6 @@ export class Game {
   }
 
   dig(worldDir) {
-    if (this._shattered) return;
     if (!this.ledger.strip(1)) return;
     const dir = this.toLocal(worldDir);
     this.planet.deform(dir, 0.07, -0.05 * PLANET_RADIUS);
@@ -241,7 +230,6 @@ export class Game {
 
   /** 捏压：按住星球持续下陷，接近极限时泛白，超过极限由 squeezeBurst 炸开 */
   squeeze(worldDir, progress) {
-    if (this._shattered) return;
     if (!this._squeezeDir) this._squeezeDir = this.toLocal(worldDir);
     const dir = this._squeezeDir;
     this.planet.deform(dir, SQUEEZE.angle, -SQUEEZE.depth * PLANET_RADIUS);
@@ -256,141 +244,14 @@ export class Game {
 
   /** 捏过头：直接炸开（忽略冷却，用捏压时钉住的锚点方向） */
   squeezeBurst(worldDir) {
-    if (this._shattered) return;
     const local = this._squeezeDir;
     const dir = local ? local.clone().applyQuaternion(this.world.quaternion) : worldDir;
     this._squeezeWarned = false;
     this._squeezeDir = null;
 
-    // 连续捏爆计数（10 秒内）：第 3 次整颗星球炸成碎片
-    const now = performance.now();
-    if (now - this._lastBurstAt > 10000) this._burstCount = 0;
-    this._lastBurstAt = now;
-    this._burstCount += 1;
-    const third = this._burstCount >= 3;
-    // 记下这一爆之前的形状，重聚时恢复成捏爆前的样子
-    if (third) this._preShape = this.planet.heights.slice();
-
     this.cast('boom', dir, 1, true);
     this.planet.bounce(0.3);
-    if (third) {
-      this.shatterAll();
-      return;
-    }
-    this.hud.setHint(this._burstCount === 2 ? '捏爆了，再来一次整颗球会炸' : '捏爆了');
-  }
-
-  /** 整颗星球炸成碎片：藏起星球与小人，土块散到球外一圈，等会儿再飞回来 */
-  shatterAll() {
-    this._burstCount = 0;
-    this._shattered = true;
-    this._gathering = false;
-    this._gatherAt = performance.now() + 2500;
-    this.planet.group.visible = false;
-    this.minions.group.visible = false;
-
-    // 沿球面均匀撒 10 簇碎片，拼出“整颗球炸开”的观感
-    for (let i = 0; i < 10; i++) {
-      const y = 1 - (i + 0.5) * 0.2;
-      const r = Math.sqrt(Math.max(0, 1 - y * y));
-      const a = i * 2.399963;
-      const d = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r).normalize();
-      this.fragments.spawn(d, 6, { power: 1, spread: 0.9 });
-    }
-
-    // 土块散到球外一圈并放大，待会儿再一块块飞回来
-    for (const f of this.fragments.items) {
-      if (f.dead) continue;
-      const d = new THREE.Vector3(
-        Math.random() * 2 - 1,
-        Math.random() * 2 - 1,
-        Math.random() * 2 - 1,
-      ).normalize();
-      f.mesh.position.copy(d).multiplyScalar(PLANET_RADIUS * (1.3 + Math.random() * 0.4));
-      f.mesh.scale.multiplyScalar(2.2);
-      f.mesh.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
-    }
-
-    this.rig.addShake(0.5);
-    this.hud.setHint('星球炸成碎片了');
-  }
-
-  /** 重聚：给每块土块分配球面落点，各自独立飞过去拼成球 */
-  _startGather() {
-    const list = this.fragments.items.filter((f) => !f.dead);
-    const n = Math.max(1, list.length);
-    list.forEach((f, i) => {
-      const y = 1 - (i + 0.5) * (2 / n);
-      const r = Math.sqrt(Math.max(0, 1 - y * y));
-      const a = i * 2.399963; // 黄金角，落点均匀铺满球面
-      f.pgSeated = false;
-      f.pgT = 0;
-      f.pgFrom = f.mesh.position.clone();
-      f.pgTo = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
-        .normalize()
-        .multiplyScalar(PLANET_RADIUS * 0.94);
-      f.pgScale = f.mesh.scale.clone();
-      f.pgDur = Math.max(
-        2.4,
-        Math.min(3.6, 2.4 + (f.pgFrom.length() - PLANET_RADIUS) * 0.4 + Math.random() * 0.4),
-      );
-    });
-  }
-
-  _updateGather(dt) {
-    for (const f of this.fragments.items) {
-      if (f.pgSeated) continue;
-      f.pgT += dt;
-      const k = Math.min(1, f.pgT / f.pgDur);
-      const e = 1 - Math.pow(1 - k, 3);
-      f.mesh.position.lerpVectors(f.pgFrom, f.pgTo, e);
-      f.mesh.scale.copy(f.pgScale).multiplyScalar(1 + 0.55 * e);
-      f.mesh.rotation.x += dt * f.spinX * (1 - e);
-      f.mesh.rotation.y += dt * f.spinY * (1 - e);
-      if (k >= 1) {
-        f.pgSeated = true;
-        f.mesh.position.copy(f.pgTo);
-      }
-    }
-  }
-
-  /** 碎片重聚：保留爆炸前的球面形状，其余状态回到「重置星球」后的样子 */
-  restoreAll() {
-    this._shattered = false;
-    this._gathering = false;
-    if (this._preShape) {
-      // 恢复成捏爆之前的形状，而不是重置成全新的球
-      this.planet.heights.set(this._preShape);
-      this.planet.dirty.clear();
-      this.planet._latency = null;
-      if (this.planet._worker) {
-        const copy = this.planet.heights.slice();
-        this.planet._worker.postMessage({ type: 'heights-full', heights: copy }, [copy.buffer]);
-        this.planet._inflight.clear();
-        this.planet._ready.length = 0;
-      }
-      this.planet.rebuildAll();
-      this.planet.squash = 0;
-      this.planet.squashVel = 0;
-      this._preShape = null;
-    } else {
-      this.planet.reset();
-    }
-    // 属性也回到刚重置星球的状态：陨坑、小人、土量、冷却、特效全部清零，
-    // 否则炸完一轮土量/陨坑还在，点球会像没反应一样
-    this.planet.group.scale.setScalar(1);
-    this.planet.group.visible = true;
-    this.minions.group.visible = true;
-    this.fragments.clear();
-    this.craters.length = 0;
-    this.fx.clear();
-    this.minions.reset();
-    this.ecology.reset();
-    this.skills.clearCooldowns();
-    this.ledger.reset();
-    this.hud.setClay(this.ledger.get('surface'));
-    this.planet.bounce(0.3);
-    this.hud.setHint('星球又聚回来了');
+    this.hud.setHint('捏爆了');
   }
 
   /** 拉伸：向外拖拽球面，越拉越长；超过极限由 stretchBurst 炸开 */
@@ -423,7 +284,6 @@ export class Game {
   }
 
   cast(skill, worldDir, power = 1, force = false, opts = {}) {
-    if (this._shattered) return;
     // 爆炸只在球体存在时发生：没有命中球面（点在太空 / 球体已不存在）就不炸
     if (skill === 'boom' && !worldDir) {
       this.hud.setHint('这里没有星球，爆炸没有发生');
@@ -500,9 +360,6 @@ export class Game {
   }
 
   reset() {
-    this._shattered = false;
-    this._gathering = false;
-    this._burstCount = 0;
     this.planet.group.scale.setScalar(1);
     this.planet.group.visible = true;
     this.minions.group.visible = true;
@@ -536,33 +393,16 @@ export class Game {
       dt *= 0.15;
     }
 
-    // 按住星球（捏压蓄力）时暂停公转，球面不会在指针下转走；
-    // 整球炸开/重聚期间也暂停，复原后仍是爆炸前那个角度，不会把凹坑转到背面看起来像重置
-    if (!this.orbitPaused && !this.pointer.squeeze && !this._shattered) {
+    // 按住星球（捏压蓄力）时暂停公转，球面不会在指针下转走
+    if (!this.orbitPaused && !this.pointer.squeeze) {
       this.world.rotation.y += dt * ((Math.PI * 2) / ORBIT_PERIOD);
     }
     this._invWorldQ.copy(this.world.quaternion).invert();
     this.planet.viewDir.copy(this.camera.position).applyQuaternion(this._invWorldQ).normalize();
 
     this.planet.update(dt);
-    // 炸开与重聚期间由 Game 自己接管土块，不走碎片物理
-    if (!this._shattered) this.fragments.update(dt, this.planet);
-    if (this._shattered) {
-      const now = performance.now();
-      // 先散开，再把土块一块块聚拢到球面，全部就位后恢复
-      if (!this._gathering && now >= this._gatherAt) {
-        this._gathering = true;
-        this._startGather();
-        this.hud.setHint('土块正在从四周聚拢成球…');
-      }
-      if (this._gathering) {
-        this._updateGather(dt);
-        const items = this.fragments.items;
-        if (items.length === 0 || items.every((f) => f.pgSeated)) this.restoreAll();
-      }
-    } else {
-      this.minions.update(dt, this.fragments, this.planet, this.craters, this.ledger, this.bus, this.ecology);
-    }
+    this.fragments.update(dt, this.planet);
+    this.minions.update(dt, this.fragments, this.planet, this.craters, this.ledger, this.bus, this.ecology);
     this.ecology.update(dt);
     this.skills.update(dt);
     this.fx.update(dt);
