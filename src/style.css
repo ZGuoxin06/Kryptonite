@@ -182,6 +182,18 @@ html, body, #app {
   font-size: 12px;
   line-height: 1;
 }
+/* HUD 尺寸示意：小圆随笔刷放大，和球面上的贴地预览圈同步 */
+.hud-bottom .brush-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 1px solid rgba(143, 203, 184, 0.85);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(143, 203, 184, 0.32) 0 32%, transparent 34%);
+  box-shadow: 0 0 6px rgba(143, 203, 184, 0.22);
+  transition: width 120ms ease, height 120ms ease;
+}
 
 .cursor-hint {
   position: absolute;

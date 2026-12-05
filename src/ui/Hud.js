@@ -10,6 +10,7 @@ export class Hud {
     this.hintTimer = 0;
     this.skillButtons = new Map();
     this.brushVal = document.querySelector('#brush-val');
+    this.brushDot = document.querySelector('#brush-dot');
 
     document.querySelectorAll('.skill').forEach((btn) => {
       const skill = btn.dataset.skill;
@@ -41,7 +42,14 @@ export class Hud {
   }
 
   setBrush(angle) {
-    if (this.brushVal) this.brushVal.textContent = Number(angle).toFixed(3);
+    const a = Number(angle);
+    if (this.brushVal) this.brushVal.textContent = a.toFixed(3);
+    // HUD 小圆点同步缩放，即使指针不在星球上也能看到当前笔刷尺寸
+    if (this.brushDot) {
+      const size = 8 + (a / 0.32) * 20;
+      this.brushDot.style.width = `${size}px`;
+      this.brushDot.style.height = `${size}px`;
+    }
   }
 
   setEco(value) {

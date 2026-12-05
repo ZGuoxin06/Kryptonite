@@ -112,6 +112,8 @@ export class Game {
     });
     // HUD 初始化后同步一次笔刷显示
     this.hud.setBrush(BRUSH.angle);
+    // 贴地笔刷预览圈：指针指到哪，就把真实作用范围画在哪
+    this._initBrushPreview();
 
     this.clock = new THREE.Clock();
     this.hitstop = 0;
@@ -378,8 +380,98 @@ export class Game {
   adjustBrush(delta) {
     const angle = setBrushAngle(BRUSH.angle + delta);
     this.hud.setBrush(angle);
-    this.hud.setHint(`笔刷范围 ${angle.toFixed(3)} rad`);
+    this.hud.setHint(`笔刷范围 ${angle.toFixed(3)} rad · 作用直径 ${(angle * 5.6 * PLANET_RADIUS).toFixed(1)}`);
     return angle;
+  }
+
+  /** 贴地笔刷预览：外圈=实际 deform 边界（angle×2.8），内圈=核心衰减区 */
+  _initBrushPreview() {
+    const N = 96;
+    const makeLine = (opacity) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((N + 1) * 3), 3));
+      const line = new THREE.Line(
+        geo,
+        new THREE.LineBasicMaterial({ color: 0x9fe6ff, transparent: true, opacity, depthWrite: false }),
+      );
+      line.frustumCulled = false;
+      line.renderOrder = 12;
+      line.visible = false;
+      this.world.add(line);
+      return line;
+    };
+    this.brushRing = makeLine(0.9);
+    this.brushCore = makeLine(0.28);
+    this._brushN = N;
+    this._brushT1 = new THREE.Vector3();
+    this._brushT2 = new THREE.Vector3();
+    this._brushDir = new THREE.Vector3();
+    this._brushCenter = new THREE.Vector3();
+    this._brushHit = new THREE.Vector3();
+  }
+
+  _updateBrushPreview() {
+    if (!this.brushRing) return;
+    const ring = this.brushRing;
+    const core = this.brushCore;
+    if (this._shattered) {
+      ring.visible = false;
+      core.visible = false;
+      return;
+    }
+    // 用射线与球面求交代替逐帧拾取 4 万面的 mesh；两次迭代贴到高度场表面
+    this.pointer.raycaster.setFromCamera(this.pointer.ndc, this.camera);
+    const ray = this.pointer.raycaster.ray;
+    const o = ray.origin;
+    const v = ray.direction;
+    let radius = PLANET_RADIUS;
+    let found = false;
+    for (let iter = 0; iter < 3; iter++) {
+      const b = o.dot(v);
+      const disc = b * b - (o.lengthSq() - radius * radius);
+      if (disc < 0) break;
+      const t = -b - Math.sqrt(disc);
+      if (t <= 0) break;
+      const d = this._brushHit.copy(o).addScaledVector(v, t).normalize().applyQuaternion(this._invWorldQ).normalize();
+      const next = this.planet.surfaceRadius(d);
+      this._brushCenter.copy(d);
+      found = true;
+      if (Math.abs(next - radius) < 0.01) break;
+      radius = next;
+    }
+    if (!found) {
+      ring.visible = false;
+      core.visible = false;
+      return;
+    }
+    // 本地方向：顶点挂在 world 组下，与 planet.group 同坐标系
+    const d = this._brushCenter;
+    const t1 = this._brushT1.set(0, 1, 0).cross(d);
+    if (t1.lengthSq() < 1e-8) t1.set(1, 0, 0).cross(d);
+    t1.normalize();
+    const t2 = this._brushT2.crossVectors(d, t1).normalize();
+
+    // Planet.deform 的真实影响角是 angle * 2.8，圈必须与之一致
+    const reach = BRUSH.angle * 2.8;
+    const draw = (line, radius, lift) => {
+      const arr = line.geometry.attributes.position.array;
+      const k = Math.tan(radius);
+      for (let i = 0; i <= this._brushN; i++) {
+        const a = (i / this._brushN) * Math.PI * 2;
+        const dir = this._brushDir.copy(d)
+          .addScaledVector(t1, Math.cos(a) * k)
+          .addScaledVector(t2, Math.sin(a) * k)
+          .normalize();
+        const r = this.planet.surfaceRadius(dir) + lift;
+        arr[i * 3] = dir.x * r;
+        arr[i * 3 + 1] = dir.y * r;
+        arr[i * 3 + 2] = dir.z * r;
+      }
+      line.geometry.attributes.position.needsUpdate = true;
+      line.visible = true;
+    };
+    draw(this.brushRing, reach, 0.035);
+    draw(this.brushCore, reach * 0.34, 0.042);
   }
 
   onImpact(skill, power = 1) {
@@ -507,6 +599,7 @@ export class Game {
     this.fx.update(dt);
     this.rig.update(dt);
     if (this.cameraHook) this.cameraHook(dt);
+    this._updateBrushPreview();
 
     this.hud.setCooldown('punch', this.skills.cooldownRatio('punch'));
     this.hud.setCooldown('slash', this.skills.cooldownRatio('slash'));
