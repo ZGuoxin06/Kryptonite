@@ -31,10 +31,14 @@ export const EJECTA = {
   drag: 0.15, // 1/s
   speedBase: 0.62, // 初速整体倍率 = base + gain·power
   speedGain: 0.55,
-  upMin: 0.38, // 大块抛起速度（× speedScale）
-  upLight: 0.55, // 小块额外抛起
-  tanMin: 0.72, // 大块横向速度：随机掉落，近中远都有
-  tanLight: 1.15, // 小块额外横向速度：小块更轻飞得略远
+  // 抛射力度：原 0.38/0.55 只把碎石抬到 0.7 世界单位（17%R），看起来像贴地冒出来。
+  // 提到 0.9/0.85 后最高约 2.5u（62%R）、滞空 2.4s，才有真正被炸飞的感觉。
+  upMin: 0.9, // 重块抛起速度（× speedScale）
+  upLight: 0.85, // 轻块额外抛起
+  tanMin: 0.45, // 横向速度略收：先往上炸，再散落坑周围，方便小人就近搬运
+  tanLight: 0.6,
+  orbitFrac: 0.55, // 约一半土块进入环绕轨道：切向速度乘数，绕行后再落地
+  orbitTan: 1.75, // 环绕块的基础切向速度（接近圆轨道），保留少量径向落差
   rimMinFrac: 0.55, // 出生环带：坑缘内侧 55%–95%
   rimMaxFrac: 0.95,
 };
@@ -144,7 +148,10 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
     // 质量 → 初速：v_up 随「越重越小」单调下降；因 m ∝ size³，等价于 v_up ∝ m^(1/3) 的负斜率
     // 每块再叠一点随机抖动，避免落点整齐地停在一个环带上，而是铺开覆盖整颗球
     const vUp = (EJECTA.upMin + EJECTA.upLight * light) * speedScale * (0.8 + rng() * 0.4);
-    const vTan = (EJECTA.tanMin + EJECTA.tanLight * light) * speedScale * (0.2 + rng() * 1.6);
+    const willOrbit = rng() < EJECTA.orbitFrac;
+    const vTan = willOrbit
+      ? EJECTA.orbitTan * speedScale * (0.85 + rng() * 0.3)
+      : (EJECTA.tanMin + EJECTA.tanLight * light) * speedScale * (0.2 + rng() * 1.6);
     chunks.push({
       size, // 缩放半径 R（质量、视觉尺寸同一参数）
       mass, // 粘土单位
@@ -155,6 +162,7 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
       // 飞行方向：在坑心切平面内 360° 独立随机，而不是一律朝外辐射。
       // 这样落点会围绕炸点随机撒开（有近有远、四面八方），供小人散开搬运。
       flightAz: rng() * Math.PI * 2,
+      orbit: willOrbit,
       lateral: (rng() - 0.5) * 2 * vTan * 0.35,
       spin: 0.6 + rng() * 1.6,
       colorIdx: (rng() * 4) | 0,
