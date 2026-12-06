@@ -17,16 +17,20 @@ const TAG = process.argv[2] || 'run';
 const URL = process.env.PERF_URL || 'http://127.0.0.1:5301/';
 const OUT = process.env.PERF_OUT || 'shots/visual';
 const HEADLESS = process.env.PERF_HEADLESS === '1';
+const HEADLESS_GPU = process.env.PERF_HEADLESS_GPU === '1';
 const W = 1280;
 const H = 800;
 await mkdir(OUT, { recursive: true });
 
 const edge = await launchEdge({
   headless: HEADLESS,
+  headlessGpu: HEADLESS_GPU,
   windowSize: `${W},${H}`,
   extraArgs: [
     '--disable-backgrounding-occluded-windows',
     '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+    '--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling',
     '--autoplay-policy=no-user-gesture-required',
   ],
 });
@@ -42,6 +46,8 @@ try {
     mobile: false,
   });
   await page.send('Page.navigate', { url: URL });
+  // 有头窗口被其他窗口盖住时 Chromium 会暂停 rAF，导致帧采样永远不推进；先置前
+  await page.send('Page.bringToFront').catch(() => {});
 
   let ready = false;
   for (let i = 0; i < 120; i += 1) {
@@ -107,14 +113,19 @@ try {
       const t0 = performance.now();
       const times = [];
       let frames = 0;
+      let stalled = false;
       await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        // 兜底：即使 rAF 被浏览器暂停，也不让 CDP evaluate 挂死
+        const hard = setTimeout(() => { stalled = true; finish(); }, ${ms} + 4000);
         let last = t0;
         const loop = (now) => {
           frames += 1;
           if (frames > 1) times.push(now - last);
           last = now;
           if (now - t0 < ${ms}) requestAnimationFrame(loop);
-          else resolve();
+          else { clearTimeout(hard); finish(); }
         };
         requestAnimationFrame(loop);
       });
@@ -129,14 +140,17 @@ try {
         avgMs: Number(avg.toFixed(2)),
         p95Ms: Number((sorted[Math.floor(sorted.length * 0.95)] || 0).toFixed(2)),
         maxMs: Number((sorted[sorted.length - 1] || 0).toFixed(2)),
+        stalled,
         castCount,
       };
     })()`);
   }
 
+  await page.send('Page.bringToFront').catch(() => {});
   result.idle = await measure(4000, false);
   await page.screenshot(`${OUT}/${TAG}_default.png`);
 
+  await page.send('Page.bringToFront').catch(() => {});
   result.stress = await measure(6000, true);
   await page.screenshot(`${OUT}/${TAG}_stress.png`);
 

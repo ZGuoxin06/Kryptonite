@@ -111,13 +111,14 @@ export async function launchEdge({
   profileDir,
   extraArgs = [],
   headless = true,
+  headlessGpu = false,
   windowSize = null,
 } = {}) {
   const autoProfile = !profileDir;
   const profile = profileDir || `${process.env.TEMP}\\krypt_edge_${Date.now()}`;
   const args = [
     ...(headless
-      ? ['--headless=new', '--disable-gpu', '--enable-unsafe-swiftshader']
+      ? ['--headless=new', ...(headlessGpu ? [] : ['--disable-gpu', '--enable-unsafe-swiftshader'])]
       : [`--window-size=${windowSize || '1280,800'}`, '--window-position=40,40']),
     '--ignore-certificate-errors',
     '--no-first-run',
