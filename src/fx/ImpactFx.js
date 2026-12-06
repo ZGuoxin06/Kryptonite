@@ -12,7 +12,8 @@
  * 尺寸随 power 缩放。对外只暴露 impact({skill,dir,power}) / update(dt) / clear()。
  */
 import * as THREE from 'three';
-import { PLANET_RADIUS, WORLD_SCALE } from '../core/config.js';
+import { PLANET_RADIUS, RIVER, WORLD_SCALE } from '../core/config.js';
+import { AttackFx } from './AttackFx.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -285,6 +286,9 @@ const DEBRIS_POOL = 96;
 // 贴着地表切向飞散的一圈小石屑，寿命短、数量多，专门强化"落地砸出一蓬碎石"的观感。
 const SPLASH_POOL = 220;
 const DUST_POOL = 14;
+// 生态物件（树 / 田 / 小屋）在半空被碎块撞碎时的土雾：独立池，
+// 不跟爆炸尘雾抢槽位，否则一次大战会把成粉效果挤没。
+const PUFF_POOL = 60;
 const FLASH_POOL = 2;
 const HOT_WAVE_POOL = 6;
 const ARC_POOL = 8;      // 斩击刀光（双弧 × 多次命中）
@@ -320,6 +324,13 @@ export class ImpactFx {
     this._s = new THREE.Vector3();
     this._zAxis = new THREE.Vector3(0, 0, 1);
 
+    // 具象化攻击层：导弹 / 剑气 / 如来神掌 / 蓄力光环（落点小爆炸回调到 _burstFx）
+    this.attack = new AttackFx(this.root, {
+      sampleH: (d) => (this._surfaceAt ? this._surfaceAt(d) : 0),
+      rng: this.rng,
+      onBurst: (d, p) => this._burstFx(d, p),
+    });
+
     const tex = {
       cracks: [crackTexture(11), crackTexture(37), crackTexture(73)],
       scorch: scorchTexture(),
@@ -354,6 +365,7 @@ export class ImpactFx {
     this._buildDebris(tex);
     this._buildSplash();
     this._buildDust(tex);
+    this._buildPuffs(tex);
     this._buildFlash();
     this._buildWaves();
     this._buildFire();
@@ -1016,6 +1028,179 @@ export class ImpactFx {
     }
   }
 
+  /* ---------------- 半空成粉（生态物件被撞碎） ---------------- */
+
+  _buildPuffs(tex) {
+    this.puffs = [];
+    for (let i = 0; i < PUFF_POOL; i += 1) {
+      const mat = new THREE.SpriteMaterial({
+        map: tex.dust,
+        color: 0xbfa487,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(mat);
+      sprite.visible = false;
+      sprite.renderOrder = 6;
+      this.root.add(sprite);
+      this.puffs.push({
+        sprite,
+        mat,
+        vel: new THREE.Vector3(),
+        // 重力 / 浮力：水花沿径向往下落，火山烟沿径向往上飘；轴是单位方向
+        ax: new THREE.Vector3(0, 1, 0),
+        grav: 0,
+        stretch: false,
+        peak: 0.5,
+        age: 0,
+        life: 1,
+        size: 0.3,
+        active: false,
+      });
+    }
+  }
+
+  /**
+   * 在任意局部位置喷一团土雾（树 / 田 / 小屋在半空被撞成粉末时用）。
+   * 与 splash 不同：这里不贴地表，直接在物件所在高度炸开，随后向外飘散、变淡。
+   */
+  puff(pos, scale = 1, colorHex = 0xd9c1a4) {
+    if (!pos || !this.puffs) return;
+    const rnd = this.rng;
+    const s = clamp(scale, 0.4, 2.2);
+    const n = Math.round(9 + 8 * s);
+    for (let i = 0; i < n; i += 1) {
+      let slot = this.puffs.findIndex((p) => !p.active);
+      if (slot < 0) slot = (this.dustCursor = ((this.dustCursor || 0) + 1) % PUFF_POOL);
+      const p = this.puffs[slot];
+      const dir = this._v.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1);
+      if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+      dir.normalize();
+      p.sprite.position.copy(pos).addScaledVector(dir, (0.03 + rnd() * 0.05) * s * WORLD_SCALE);
+      p.vel.copy(dir).multiplyScalar((0.2 + rnd() * 0.4) * s * WORLD_SCALE);
+      p.mat.color.setHex(colorHex);
+      p.mat.opacity = 0.5;
+      p.grav = 0;
+      p.stretch = false;
+      p.drag = 2.1;
+      p.peak = 0.5;
+      p.age = 0;
+      p.life = 0.55 + rnd() * 0.6;
+      p.size = (0.11 + rnd() * 0.1) * s * WORLD_SCALE;
+      p.sprite.scale.setScalar(p.size);
+      p.sprite.visible = true;
+      p.active = true;
+    }
+  }
+
+  /**
+   * 水花：河面被炸中时把水掀起来。
+   * 和土雾共用同一批精灵池，但有三点不同：
+   *  - 粒子沿“上方向”喷出（不是各向随机），整体是一根炸开的水柱；
+   *  - 受重力，按抛物线落回河面，而不是浮在空中；
+   *  - 一部分粒子纵向拉长成水线，看得出水被扯开的样子。
+   */
+  waterBurst(pos, scale = 1, up = null) {
+    if (!pos || !this.puffs) return;
+    const rnd = this.rng;
+    const s = clamp(scale, 0.5, 2.4);
+    const ax = this._v2.copy(up || pos).normalize();
+    const jets = 16; // 前 16 颗是最高的水柱，其余是扇形水珠
+    const n = Math.round(jets + RIVER.splashN * (0.7 + 0.5 * s));
+    for (let i = 0; i < n; i += 1) {
+      let slot = this.puffs.findIndex((p) => !p.active);
+      if (slot < 0) slot = (this.dustCursor = ((this.dustCursor || 0) + 1) % PUFF_POOL);
+      const p = this.puffs[slot];
+      const isJet = i < jets;
+      // 切平面上的随机横向方向 → 再沿轴抬起来，形成扇形水柱
+      const lat = this._v.set(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1)
+        .addScaledVector(ax, -this._v.dot(ax));
+      if (lat.lengthSq() < 1e-6) lat.set(1, 0, 0);
+      lat.normalize();
+      p.sprite.position.copy(pos).addScaledVector(ax, 0.01 + rnd() * 0.05 * s);
+      const upSpeed = (isJet ? 0.8 + rnd() * 0.45 : 0.25 + rnd() * 0.55) * RIVER.splashUp * s;
+      const sideSpeed = (isJet ? 0.25 + rnd() * 0.5 : 0.5 + rnd() * 1.3) * RIVER.splashSpread * s;
+      p.vel.copy(ax).multiplyScalar(upSpeed).addScaledVector(lat, sideSpeed);
+      p.ax.copy(ax);
+      p.grav = RIVER.splashGrav; // 水珠要真的落回河里，不能浮着
+      p.drag = isJet ? 0.4 : 0.85;
+      p.stretch = isJet || rnd() < 0.3; // 水柱 / 一部分水珠拉长成水线
+      p.mat.color.setHex(isJet ? 0xeaf9ff : rnd() < 0.45 ? 0xd8f0ff : 0x5fb6e6);
+      p.peak = isJet ? 0.85 : 0.7;
+      p.mat.opacity = p.peak;
+      p.age = 0;
+      p.life = (isJet ? 0.9 + rnd() * 0.5 : 0.5 + rnd() * 0.55);
+      // 水柱要真的看得见：一条 0.3~0.6 世界单位高的白蓝色水线（约等于河宽的两倍）
+      p.size = (isJet ? 0.16 + rnd() * 0.09 : 0.07 + rnd() * 0.07) * s;
+      p.sprite.scale.setScalar(p.size);
+      p.sprite.visible = true;
+      p.active = true;
+    }
+  }
+
+  /** 火山冒烟：沿径向往上飘的灰烟（负重力 = 浮力），一边升一边散 */
+  smoke(pos, scale = 1) {
+    if (!pos || !this.puffs) return;
+    const rnd = this.rng;
+    const s = clamp(scale, 0.6, 2.2);
+    const ax = this._v2.copy(pos).normalize();
+    for (let i = 0; i < 5; i += 1) {
+      let slot = this.puffs.findIndex((p) => !p.active);
+      if (slot < 0) slot = (this.dustCursor = ((this.dustCursor || 0) + 1) % PUFF_POOL);
+      const p = this.puffs[slot];
+      p.sprite.position.copy(pos);
+      p.vel.copy(ax).multiplyScalar(0.25 + rnd() * 0.2)
+        .addScaledVector(this._v.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5), 0.18 * s);
+      p.ax.copy(ax);
+      p.grav = -0.55;
+      p.drag = 0.7;
+      p.stretch = false;
+      p.mat.color.setHex(0x9a9188);
+      p.peak = 0.32;
+      p.mat.opacity = p.peak;
+      p.age = 0;
+      p.life = 2.2 + rnd() * 1.8;
+      p.size = (0.16 + rnd() * 0.1) * s;
+      p.sprite.scale.setScalar(p.size);
+      p.sprite.visible = true;
+      p.active = true;
+    }
+  }
+
+  /** 火山喷发：口沿一团大火 + 一批飞出去的火星（复用技能的火焰与火星池） */
+  erupt(dir, height = 0.8, power = 1) {
+    if (!dir) return;
+    const center = this._v.copy(dir).normalize();
+    this._spawnFire(center, height, 0.7 + 0.5 * power, 'core');
+    this._spawnFire(center, height + 0.04, 1.0 + 0.5 * power, 'blast');
+    this._spawnEmbers(center, Math.round(22 + 28 * power), power, height);
+  }
+
+  _updatePuffs(dt) {
+    for (const p of this.puffs) {
+      if (!p.active) continue;
+      p.age += dt;
+      const k = p.age / p.life;
+      if (k >= 1) {
+        p.active = false;
+        p.sprite.visible = false;
+        p.mat.opacity = 0;
+        continue;
+      }
+      p.sprite.position.addScaledVector(p.vel, dt);
+      if (p.grav) p.vel.addScaledVector(p.ax, -p.grav * dt);
+      p.vel.multiplyScalar(Math.exp(-(p.drag || 2.1) * dt));
+      if (p.stretch) {
+        // 水柱：纵向拉长、横向收细（Sprite 的 scale 在相机平面上，看着就是飞溅的水线）
+        p.sprite.scale.set(p.size * (0.8 - k * 0.35), p.size * (1.8 + k * 2.6), 1);
+      } else {
+        p.sprite.scale.setScalar(p.size * (0.8 + k * 3.0));
+      }
+      p.mat.opacity = p.peak * (1 - k) ** 1.5;
+    }
+  }
+
   /* ---------------- 闪光 ---------------- */
 
   /**
@@ -1438,15 +1623,98 @@ export class ImpactFx {
   }
 
   /**
-   * 一次命中。dir 为星球本地方向（Game.toLocal 之后），power 0.3–1。
+   * 导弹 / 神掌落点的小爆炸：只复用既有粒子池（闪光、冲击波、尘、火星、碎石），
+   * 不再派生具象化形状，避免“爆炸套爆炸”的递归。
+   */
+  _burstFx(dir, power = 0.6) {
+    const p = clamp(power, 0.25, 1.2);
+    const d = dir.clone().normalize();
+    const h = this._surfaceAt ? this._surfaceAt(d) : 0;
+    this._spawnFlash(d, h, (0.16 + 0.12 * p) * Math.min(1.5, p + 0.4));
+    this._spawnWave(d, h, 0.16 + 0.12 * p, 0.26, 0.75, 0xfff1c8);
+    this._spawnWave(d, h, 0.3 + 0.18 * p, 0.4, 0.5, 0xff7a2a);
+    this._spawnDust(d, 0.1, 2, 0.62, 0xc9a279);
+    this._spawnEmbers(d, Math.round(14 + 18 * p), p, h);
+    this._spawnDebris(d, 0.09, 3 + Math.round(3 * p), 0.62);
+  }
+
+  /** 蓄力预览：progress 0–1，由 Game 每帧调用；传 active=false 淡出 */
+  charge({ skill = 'slash', dir = null, progress = 0, active = true } = {}) {
+    if (!this.attack) return;
+    if (!active || !dir) {
+      this.attack.clearCharge();
+      return;
+    }
+    this.attack.setCharge({ dir, progress, skill });
+  }
+
+  /**
+   * 一次攻击的入口。
+   *
+   * 具象武器（导弹 / 剑气 / 如来神掌）是有飞行过程的，而坑、焦痕、碎屑、
+   * 火光、震屏必须等武器真的打到地面才出现。所以传了 onHit 时拆成两阶段：
+   *   flight —— 只放武器在飞，什么都不破坏；
+   *   hit    —— 武器命中帧：先 onHit() 结算破坏（改高度场），再铺贴片/碎屑/火光。
+   * 没传 onHit 的调用点（land / mold / dig 等）保持原来的「立即全铺」。
+   */
+  impact(args) {
+    const onHit = typeof args.onHit === 'function' ? args.onHit : null;
+    if (!onHit) {
+      this._impactVisual(args);
+      return;
+    }
+    const hitArgs = { ...args, onHit: null, spawnAttack: false };
+    this._armAttackHit({
+      ...args,
+      onHit: () => {
+        // 顺序不能反：贴片要贴着新坑，必须等高度场改完
+        onHit();
+        this._impactVisual(hitArgs);
+      },
+    });
+  }
+
+  /** 飞行段：只生成具象武器，把结算回调挂到命中帧 */
+  _armAttackHit({ skill, dir, power = 1, fxBoost = 1, charge = 0, onHit }) {
+    if (!this.attack) { onHit(); return; }
+    const d = dir.clone().normalize();
+    const p = clamp(power, 0.3, 1);
+    const boost = clamp(Number(fxBoost) || 1, 0.7, 3);
+    if (skill === 'boom') {
+      this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost), onHit });
+    } else if (skill === 'laser') {
+      this.attack.laser({ dir: d, power: p, boost, onHit });
+    } else if (skill === 'slash') {
+      const axis = new THREE.Vector3(0, 1, 0).cross(d);
+      if (axis.lengthSq() < 1e-4) axis.set(1, 0, 0);
+      axis.normalize();
+      this.attack.swordWave({ dir: d, power: p, size: 1, boost, charge, axis: axis.clone(), onHit });
+    } else if (skill === 'punch') {
+      this.attack.barrage({
+        dir: d,
+        power: p,
+        count: 2 + Math.round(3 * p),
+        boost: Math.min(1.8, boost),
+        spread: 0.07 + 0.05 * p, // 落点收进坑口，别让导弹砸在坑外
+        onHit,
+      });
+    } else {
+      // 非三招式没有飞行实体，直接结算，避免破坏丢失
+      onHit();
+    }
+  }
+
+  /**
+   * 命中视觉。dir 为星球本地方向（Game.toLocal 之后），power 0.3–1。
    * 调用时机：SkillSystem 已改完高度场之后，贴片才能贴住新坑。
    *
    * skill === 'land' 是轻量落地反馈（小人 / 轨道碎片砸回地表）：
    * 不铺大焦痕，只给闪光、小冲击波、尘雾；陨石再补几块碎屑和浅坑。
    *
    * grade / fxBoost 来自手机力感评级：C→SSS 依次让刀光、火星、冲击壳更猛烈。
+   * spawnAttack=false 表示武器已在飞行段生成过，这里只补命中特效。
    */
-  impact({ skill, dir, power = 1, kind = 'minion', radiusScale = 1, grade = 'C', fxBoost = 1, force }) {
+  _impactVisual({ skill, dir, power = 1, kind = 'minion', radiusScale = 1, grade = 'C', fxBoost = 1, force, charge = 0, axis = null, spawnAttack = true }) {
     const p = clamp(power, 0.3, 1);
     const d = dir.clone().normalize();
     // 笔刷倍率：贴片/碎石范围随笔刷放大，和真实坑口对齐；限幅避免极端笔刷把特效铺满整球
@@ -1541,11 +1809,31 @@ export class ImpactFx {
       this._spawnWave(d, h, (0.34 + 0.1 * p) * Math.min(1.8, boost), 0.22, 1.0, 0xfff1c8);
       this._spawnWave(d, h, (0.65 + 0.22 * p) * Math.min(1.8, boost), 0.55, 1.0, 0xff7a2a);
       // 立体冲击壳：爆炸有“体积”，高评级再叠一层白热壳
-      this._spawnShell(d, h, (0.55 + 0.25 * p) * Math.min(1.7, boost), fierce ? 0xff5e7a : 0xffb877, fierce ? 0.85 : 0.65);
-      if (fierce) this._spawnShell(d, h, 0.36 + 0.2 * p, 0xfff1c8, 0.55);
+      this._spawnShell(d, h, (0.5 + 0.22 * p) * Math.min(1.5, boost), 0xffb877, 0.5);
       this._spawnSpokes(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost), 0xffd2a0, 0.7);
       this._spawnFireLight(d, h, (0.7 + 0.6 * p) * Math.min(1.7, boost));
       this._flashScreen(Math.min(1, p * boost));
+      // 具象化掌击：如来神掌从天而降，拍在同一个落点（飞行段已生成）
+      if (spawnAttack) this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost) });
+    } else if (skill === 'laser') {
+      // 一阳指：入射孔 + 背面穿出孔，光束已在飞行段生成，这里只补命中爆点
+      const exit = d.clone().negate();
+      const cap = 0.18 * rs;
+      this._addDecal(this.mats.pit, g, d, cap, { lift: 0.011, rings: 3, segs: 12 });
+      this._addDecal(this.mats.scorch, g, d, cap * 1.5, { lift: 0.005, roll: rnd() * TAU, rings: 7, segs: 22 });
+      this._addDecal(this.mats.pit, g, exit, cap * 0.85, { lift: 0.011, rings: 3, segs: 12 });
+      this._addDecal(this.mats.scorch, g, exit, cap * 1.25, { lift: 0.005, roll: rnd() * TAU, rings: 6, segs: 18 });
+      this._spawnSpokes(d, h, (0.34 + 0.2 * p) * Math.min(1.8, boost), 0x9ff0ff, 0.9);
+      this._spawnFlash(d, h, (0.3 + 0.18 * p) * Math.min(1.7, boost));
+      this._spawnWave(d, h, (0.22 + 0.12 * p) * Math.min(1.8, boost), 0.22, 0.5, 0xb9f4ff);
+      this._spawnDebris(d, 0.12, Math.round((8 + 10 * p) * boost), 0.95);
+      this._spawnEmbers(d, Math.round((14 + 18 * p) * boost), p, h);
+      // 背面穿出：偏暖的一小蓬火花，说明真的打穿了
+      this._spawnFlash(exit, this._sampleH(g, exit), (0.18 + 0.12 * p) * Math.min(1.5, boost));
+      this._spawnDebris(exit, 0.09, Math.round((5 + 6 * p) * boost), 0.8);
+      this._spawnWave(exit, this._sampleH(g, exit), 0.16 * boost, 0.2, 0.42, 0xffd8a0);
+      this._spawnFireLight(d, h, (0.5 + 0.5 * p) * Math.min(1.6, boost));
+      this._flashScreen(Math.min(1, 0.45 * p * boost));
     } else if (skill === 'slash') {
       // 和 SkillSystem 的扇形一致：9 道，绕 (0,1,0)×d 偏 ±4×0.043
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
@@ -1581,6 +1869,8 @@ export class ImpactFx {
       this._spawnEmbers(d, Math.round((18 + 22 * p) * boost), p, h);
       this._spawnFlash(d, h, (0.2 + 0.12 * p) * Math.min(1.7, boost));
       this._spawnWave(d, h, (0.16 + 0.08 * p) * Math.min(1.8, boost), 0.24, 0.5, 0xbfe9ff);
+      // 具象化斩击：一道半月剑气贴着刀痕横扫过去（蓄力越满越宽越亮）
+      if (spawnAttack) this.attack.swordWave({ dir: d, power: p, size: 1, boost, charge, axis: axis.clone() });
     } else if (skill === 'mold') {
       // 手机「捏/堆」：只给土屑与柔和小环，不铺焦痕（这不是破坏）
       this._spawnDust(d, 0.08, 2, 0.45, 0xbfa07d);
@@ -1620,6 +1910,14 @@ export class ImpactFx {
       this._spawnSpokes(d, h, (0.3 + 0.16 * p) * Math.min(2, boost), fierce ? 0xff9a5e : 0xffe0b0, 0.8);
       if (fierce) this._spawnSpokes(d, h, 0.24 + 0.1 * p, 0xffffff, 0.6);
       this._spawnWave(d, h, (0.12 + 0.05 * p) * boost, 0.18, 0.7, 0xffffff);
+      // 具象化拳击：一轮导弹从轨道砸向落点（连拳 = 连续炮击）
+      if (spawnAttack) this.attack.barrage({
+        dir: d,
+        power: p,
+        count: 2 + Math.round(3 * p),
+        boost: Math.min(1.8, boost),
+        spread: 0.07 + 0.05 * p,
+      });
     }
 
     this._grid = null;
@@ -1661,6 +1959,7 @@ export class ImpactFx {
     this._updateDebris(dt);
     this._updateSplash(dt);
     this._updateDust(dt);
+    this._updatePuffs(dt);
     this._updateFlash(dt);
     this._updateWaves(dt);
     this._updateFire(dt);
@@ -1668,6 +1967,7 @@ export class ImpactFx {
     this._updateEmbers(dt);
     this._updateFireLight(dt);
     this._updateAttackShapes(dt);
+    if (this.attack) this.attack.update(dt);
   }
 
   clear() {
@@ -1692,6 +1992,11 @@ export class ImpactFx {
     }
     this.splashMesh.instanceMatrix.needsUpdate = true;
     for (const p of this.dust) {
+      p.active = false;
+      p.sprite.visible = false;
+      p.mat.opacity = 0;
+    }
+    for (const p of this.puffs) {
       p.active = false;
       p.sprite.visible = false;
       p.mat.opacity = 0;
@@ -1740,5 +2045,6 @@ export class ImpactFx {
         p.mat.opacity = 0;
       }
     }
+    if (this.attack) this.attack.clear();
   }
 }

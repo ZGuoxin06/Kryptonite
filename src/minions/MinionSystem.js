@@ -11,7 +11,7 @@ import {
   IMPACT_FEEDBACK,
 } from '../core/config.js';
 import { EJECTA } from '../fx/ejectaMath.js';
-import { createMinionRig, applyPose, attachCarry, detachCarry, resetRig } from './MinionRig.js';
+import { createMinionRig, applyPose, attachCarry, detachCarry, resetRig, MINION_SCALE } from './MinionRig.js';
 import { poseFor } from './MinionPoses.js';
 import { MinionFlight } from './MinionFlight.js';
 import { impactPhysics } from './MinionPhysics.js';
@@ -23,11 +23,19 @@ const _fwd = new THREE.Vector3();
 const _m4 = new THREE.Matrix4();
 const _up = new THREE.Vector3();
 const _faceT = new THREE.Vector3();
+const _tilt = new THREE.Vector3();
+const _probe = new THREE.Vector3();
+const _sep = new THREE.Vector3();
 const _impact = new THREE.Vector3();
 const _rel = new THREE.Vector3();
 const _closest = new THREE.Vector3();
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+/** 补坑时一趟最多搂走几块土：块碎但一趟能多抱，补坑才不至于搬半天 */
+const BUNDLE_MAX = 12;
+/** 顺手搂土的范围（弧度）：炸开的碎石散得比较开，太小就永远只抱得起一块 */
+const BUNDLE_RANGE = 0.45;
 const randDir = () =>
   new THREE.Vector3(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1)
     .normalize();
@@ -87,6 +95,9 @@ export class MinionSystem {
       walkPhase: Math.random() * TAU,
       swaySeed: Math.random() * TAU,
       squashHold: 0,
+      waveHold: 0, // 打招呼挥手剩余时长（秒），由 NPC 悬停互动设置
+      hitCombo: 0, // 近期连续被击中的次数（越打越生气）
+      hitComboT: 0, // 连击保持时长
       pendingDrop: false,
       air: { active: false, phase: 'up', t: 0, vel: new THREE.Vector3() },
       rag: {
@@ -99,6 +110,7 @@ export class MinionSystem {
         flail: 0,
         slack: 0, // 软趴趴进度：0 紧绷乱甩 → 1 瘫软
         slammed: false, // 是否已经摔砸落地（首次触地拍开四肢）
+        blast: false, // 本次是否重击抛飞（爆炸/满力）
       },
     };
 
@@ -129,11 +141,14 @@ export class MinionSystem {
     if (!dir) return 0;
     const p = clamp(Number(power) || 1, 0.2, 1);
     const cfg = skill && SKILLS[skill];
-    const reach = Number.isFinite(hitAngle)
+    // hitAngle 与 planet.deform 同量纲（弧度），必须换算成世界距离才能和小人的 3D 坐标比较。
+    // 之前直接把弧度当距离用：R=4.05 的星球上判定半径缩水约 4 倍，爆炸/拳击几乎打不中人。
+    const angleReach = Number.isFinite(hitAngle)
       ? hitAngle
       : cfg
         ? cfg.radius * 1.25
         : SKILLS.punch.radius * 1.25;
+    const reach = angleReach * PLANET_RADIUS;
 
     // 命中点取真实地表，3D 距离判定：空挥不会波及附近小人，飞在空中的也不会被地面技能打到
     const planet = this._planet;
@@ -147,8 +162,8 @@ export class MinionSystem {
     for (const m of this.minions) {
       if (m.state === 'ragdoll') continue;
       _rel.subVectors(_impact, m.group.position);
-      // 小人身体约 0.11R 高：取脚到头顶这段到命中点的最近距离
-      const along = clamp(_rel.dot(m.dir), 0, 0.11);
+      // 小人身体约 0.11R 高（随体型倍率）：取脚到头顶这段到命中点的最近距离
+      const along = clamp(_rel.dot(m.dir), 0, 0.11 * MINION_SCALE);
       _closest.copy(m.group.position).addScaledVector(m.dir, along);
       if (_closest.distanceTo(_impact) > reach) continue;
 
@@ -173,12 +188,26 @@ export class MinionSystem {
 
       m.state = 'ragdoll';
       m.pose = 'ragdoll';
+      // 重击（爆炸 / 满力）把小人真正抛离球面：初速 ×blastLift，切向也甩得更远；
+      // 轻击保持原来的贴地翻滚，两种手感并存。
+      const blast = !m.air.active && (skill === 'boom' || p >= MINION_RAGDOLL.blastPower);
+      m.rag.blast = blast;
       m.rag.timer =
-        MINION_RAGDOLL.minTime + Math.random() * (MINION_RAGDOLL.maxTime - MINION_RAGDOLL.minTime);
+        MINION_RAGDOLL.minTime +
+        Math.random() * (MINION_RAGDOLL.maxTime - MINION_RAGDOLL.minTime) +
+        (blast ? MINION_RAGDOLL.blastTime : 0);
       m.rag.seed = Math.random() * TAU;
-      m.rag.vel.copy(away).multiplyScalar(MINION_RAGDOLL.fling + p * MINION_RAGDOLL.flingPower);
-      m.rag.hop = m.air.active ? 0 : MINION_RAGDOLL.hop + p * MINION_RAGDOLL.hopPower;
-      m.rag.bounces = MINION_RAGDOLL.bounces + Math.round(p);
+      m.rag.vel
+        .copy(away)
+        .multiplyScalar(
+          (MINION_RAGDOLL.fling + p * MINION_RAGDOLL.flingPower) *
+            (blast ? MINION_RAGDOLL.blastFling : 1),
+        );
+      m.rag.hop = m.air.active
+        ? 0
+        : (MINION_RAGDOLL.hop + p * MINION_RAGDOLL.hopPower) *
+          (blast ? MINION_RAGDOLL.blastLift : 1);
+      m.rag.bounces = MINION_RAGDOLL.bounces + Math.round(p) + (blast ? 1 : 0);
       m.rag.spin =
         (Math.random() * 2 - 1) * (MINION_RAGDOLL.spin + p * MINION_RAGDOLL.spinPower);
       m.rag.flail = Math.random() * TAU;
@@ -200,6 +229,21 @@ export class MinionSystem {
       if (m.carry) m.pendingDrop = true;
       if (m.air.active) m.air.phase = 'down';
       m.squashHold = 0.16;
+      // 连击记账：短时间内反复被打会被 NPC 台词吐槽（6 秒不挨打就忘）
+      m.hitCombo = (m.hitCombo || 0) + 1;
+      m.hitComboT = 6;
+      // 被打飞时本来在挥手就收手
+      m.waveHold = 0;
+      // 受击广播：音效 / NPC 弹窗订阅这条事件（不影响物理与状态机）
+      if (this._bus) this._bus.emit('minionHit', { power: p, minion: m, combo: m.hitCombo });
+    }
+
+    // 炸完立刻开工：闲着的小人被吓一跳，就近的几乎马上开始找土补坑
+    for (const m of this.minions) {
+      if (m.state !== 'idle') continue;
+      const near = m.dir.angleTo(dir) < 0.9;
+      const wait = near ? 0.15 + Math.random() * 0.5 : 0.6 + Math.random() * 1.4;
+      if (m.timer > wait) m.timer = wait;
     }
     return hits;
   }
@@ -222,6 +266,40 @@ export class MinionSystem {
     });
   }
 
+  /**
+   * 贴地小人两两分开：按球面角距推开，避免 27 只挤成一团时身体互相穿透。
+   * 只对 idle/fetch/carry/build/cheer 这些「站着」的状态生效；
+   * 飞行、翻滚、起身不参与（它们本来就会分开或被击飞）。
+   */
+  _separate(dt) {
+    const list = this.minions;
+    const n = list.length;
+    if (n < 2) return;
+    // 体型放大一倍后的肩宽约 0.048 世界单位，换算成球面角距 ≈ 0.012 rad；
+    // 取略大一点保证身体不贴在一起。
+    const minAng = 0.026 * MINION_SCALE;
+    const push = Math.min(0.02 * dt * 60, 0.02); // 每帧最大推开量（弧度）
+    for (let i = 0; i < n; i++) {
+      const a = list[i];
+      if (a.air.active || a.state === 'ragdoll' || a.state === 'getup') continue;
+      for (let j = i + 1; j < n; j++) {
+        const b = list[j];
+        if (b.air.active || b.state === 'ragdoll' || b.state === 'getup') continue;
+        const ang = a.dir.angleTo(b.dir);
+        if (ang >= minAng || ang < 1e-6) continue;
+        _sep.copy(b.dir).addScaledVector(a.dir, -b.dir.dot(a.dir));
+        if (_sep.lengthSq() < 1e-10) continue;
+        _sep.normalize();
+        const step = Math.min(push, (minAng - ang) * 0.5);
+        a.dir.addScaledVector(_sep, -step).normalize();
+        b.dir.addScaledVector(_sep, step).normalize();
+        // 被推开的目标跟着走，避免下一帧又朝彼此挤回去
+        a.targetDir.addScaledVector(_sep, -step).normalize();
+        b.targetDir.addScaledVector(_sep, step).normalize();
+      }
+    }
+  }
+
   update(dt, fragments, planet, craters, ledger, bus, ecology) {
     this._planet = planet;
     // 6.5 契约：技能命中通过总线广播，小人模块自行订阅（不占 Game.js）
@@ -234,15 +312,23 @@ export class MinionSystem {
 
     if (this.pendingRemove > 0) this.trimPopulation(fragments, ledger);
 
-    const movingCap = Math.max(3, Math.round(this.minions.length * 0.25));
+    const movingCap = Math.max(4, Math.round(this.minions.length * 0.7)); // 补坑赶工：七成小人同时出厂
     let moving = 0;
     for (const m of this.minions) {
       if (m.state === 'fetch' || m.state === 'carry' || m.state === 'build') moving++;
     }
+    // 小人互相挤开：体型放大一倍后，27 只挤在一起必然穿模。
+    // 只在贴地、非翻滚的个体之间做，飞行 / ragdoll 不参与。
+    this._separate(dt);
 
     for (const m of this.minions) {
       m.phase += dt * 0.45; // 全体姿态节奏放慢（呼吸/欢呼/飞行/建造）
       if (m.squashHold > 0) m.squashHold -= dt;
+      if (m.waveHold > 0) m.waveHold -= dt;
+      if (m.hitComboT > 0) {
+        m.hitComboT -= dt;
+        if (m.hitComboT <= 0) m.hitCombo = 0;
+      }
       if (m.placeTimer > 0) m.placeTimer -= dt;
 
       // 真实地表高度：堆叠/挖掘/squash 都会即时反映到小人脚下
@@ -345,7 +431,7 @@ export class MinionSystem {
             m.repairSpot = null;
             m.squashHold = 0.14;
             m.state = 'cheer';
-            m.timer = 1.3;
+            m.timer = 0.8;
           }
           break;
         }
@@ -395,6 +481,20 @@ export class MinionSystem {
         } else if (ev === 'land') {
           this.reportSurfaceImpact(m.dir, m.air.impactSpeed || 0, bus);
           m.squashHold = 0.12;
+          if (m.state === 'ragdoll') {
+            // 从高空砸回地表：像一坨软胶拍在地上 —— 四肢拍开、翻滚骤停、滑行刹住
+            const slamSpeed = m.air.impactSpeed || 0;
+            m.squashHold = 0.34;
+            m.rag.slammed = true;
+            m.rag.flail += MINION_RAGDOLL.slam;
+            m.rag.spin *= 0.3;
+            m.rag.vel.multiplyScalar(0.35);
+            m.rag.timer = Math.max(m.rag.timer, 0.9);
+            // 摔得够重才播"落地吐槽"，轻碰不打扰
+            if (this._bus && slamSpeed > MINION_RAGDOLL.hop) {
+              this._bus.emit('minionLand', { minion: m, speed: slamSpeed });
+            }
+          }
           if (m.state === 'fetch') {
             if (m.target) {
               m.target.claimed = false;
@@ -489,6 +589,10 @@ export class MinionSystem {
             // 首次摔砸落地：像一坨软胶拍在地上 —— 四肢向外拍开、身体压扁、翻滚骤停
             m.rag.slammed = true;
             m.squashHold = 0.32;
+            // 重击抛飞摔回来：摔得够重才播"落地吐槽"，轻碰不打扰
+            if (this._bus && m.rag.blast && impactSpeed > MINION_RAGDOLL.hop) {
+              this._bus.emit('minionLand', { minion: m, speed: impactSpeed });
+            }
             m.rag.flail += MINION_RAGDOLL.slam; // 四肢瞬间拍开
             m.rag.spin *= 0.35; // 摔住，翻滚基本停下
             const limbs = m.rig.physics?.limbs;
@@ -525,18 +629,35 @@ export class MinionSystem {
     const f = m.target;
     if (!f || f.dead) return;
     // 按质量记账：这块土多重，carrying 池就加多少（与爆炸/挖掘扣掉的体积同一单位）
-    const mass = Math.max(1e-4, f.mass ?? 1);
-    fragments.remove(f);
+    let mass = Math.max(1e-4, f.mass ?? 1);
+    const baseMass = mass;
+    // 一趟多抱几块：把目标周围的小碎石一块搂走（省得一块土跑一趟），视觉上合成一个土堆
+    const bundle = [f];
+    if (fragments && typeof fragments.claimable === 'function') {
+      const near = fragments
+        .claimable()
+        .filter((o) => o !== f && !o.claimed && m.dir.angleTo(o.dir) < BUNDLE_RANGE)
+        .sort((a, b) => m.dir.angleTo(a.dir) - m.dir.angleTo(b.dir));
+      for (const o of near) {
+        if (bundle.length >= BUNDLE_MAX) break;
+        mass += Math.max(1e-4, o.mass ?? 1);
+        o.claimed = true;
+        bundle.push(o);
+      }
+    }
+    for (const o of bundle) fragments.remove(o);
     ledger.pick(mass);
     bus.emit('recover', { dir: m.dir.clone() });
     m.target = null;
     m.state = 'carry';
     // 保存被抓碎片的尺寸/几何/材质，放下时原样放回，不再变成统一大小的假石头
+    // 抱一堆时按质量开立方放大体积，但封顶 1.7 倍，免得穿模
+    const grow = clamp(Math.cbrt(mass / baseMass), 1, 1.7);
     m.carryItem = {
       size: f.size,
       geometry: f.mesh.geometry,
       material: f.mesh.material,
-      scale: f.mesh.scale.clone(),
+      scale: f.mesh.scale.clone().multiplyScalar(grow),
       mass,
     };
     this.attachCarry(m);
@@ -567,17 +688,33 @@ export class MinionSystem {
     if (angle < 0.002) return;
     // 负载：背上土块越重走得越慢（1/(1+0.35·mass)），空手全速、重块明显吃力
     const load = m.carryItem ? 1 / (1 + 0.35 * Math.max(0.05, m.carryItem.mass ?? 1)) : 1;
-    const step = Math.min(angle, MINION_SPEED * load * dt);
+    // 赶工：搬土 / 去捡块的路上小跑，闲逛仍是慢悠悠
+    const rush = m.state === 'carry' || m.state === 'fetch' ? 2.2 : 1;
+    const step = Math.min(angle, MINION_SPEED * rush * load * dt);
     m.dir.lerp(m.targetDir, step / angle).normalize();
     // 步态按实际位移推进：慢速时步频同步变慢，脚不滑行
     m.walkPhase += step * 50;
   }
 
   place(m, planet = this._planet) {
-    // 局部 +Y → 地表法线，局部 +Z → 朝向（切向）；脚踩形变后的真实表面，坡度大时身体跟着倾斜
+    // 局部 +Y → 地表法线，局部 +Z → 朝向（切向）；脚踩形变后的真实表面。
     _up.copy(m.dir);
     if (planet && !m.air.active && typeof planet.surfaceNormal === 'function') {
       _up.copy(planet.surfaceNormal(m.dir));
+      // 坑壁陡峭时法线近乎水平，完全贴合会让身体「挂」在壁上、腿插进土里。
+      // 限制相对径向的最大倾角（≈38°），陡坡上仍倾斜但不会躺倒。
+      const dot = clamp(_up.dot(m.dir), -1, 1);
+      const ang = Math.acos(dot);
+      const maxTilt = 0.66; // rad ≈ 38°
+      if (ang > maxTilt) {
+        // 先把法线在径向之外的分量存下来，再重新合成受限倾角的方向
+        _tilt.copy(_up).addScaledVector(m.dir, -dot);
+        if (_tilt.lengthSq() < 1e-8) tangentOf(m.dir, _tilt);
+        _tilt.normalize();
+        _up.copy(m.dir).multiplyScalar(Math.cos(maxTilt))
+          .addScaledVector(_tilt, Math.sin(maxTilt))
+          .normalize();
+      }
     }
     _faceT.copy(m.faceDir).addScaledVector(_up, -m.faceDir.dot(_up));
     if (_faceT.lengthSq() < 1e-8) tangentOf(_up, _faceT);
@@ -588,7 +725,25 @@ export class MinionSystem {
     _fwd.crossVectors(_right, _up).normalize();
     _m4.makeBasis(_right, _up, _fwd);
     m.group.quaternion.setFromRotationMatrix(_m4);
-    m.group.position.copy(m.dir).multiplyScalar(m.radius);
+
+    // 脚底贴地：原来只用 m.dir 一个点采样，坑边两脚跨在陡壁上必然一只脚插进去。
+    // 取「身体中心 + 左右脚」三处地表的最高点，把小人整体抬到支撑面上。
+    let radius = m.radius;
+    if (planet && !m.air.active && typeof planet.surfaceRadius === 'function') {
+      const footSpan = 0.022 * MINION_SCALE; // 脚踝相对身体的横向偏移（弧度）
+      radius = planet.surfaceRadius(m.dir);
+      // 前后左右四个脚点 + 身体中心，取最高地表作为支撑面：
+      // 坑缘上任意两脚高差都很大，只按中心贴地必然有一只脚插进土里。
+      _probe.copy(m.dir).addScaledVector(_right, footSpan).normalize();
+      radius = Math.max(radius, planet.surfaceRadius(_probe));
+      _probe.copy(m.dir).addScaledVector(_right, -footSpan).normalize();
+      radius = Math.max(radius, planet.surfaceRadius(_probe));
+      _probe.copy(m.dir).addScaledVector(_fwd, footSpan * 0.8).normalize();
+      radius = Math.max(radius, planet.surfaceRadius(_probe));
+      _probe.copy(m.dir).addScaledVector(_fwd, -footSpan * 0.8).normalize();
+      radius = Math.max(radius, planet.surfaceRadius(_probe));
+    }
+    m.group.position.copy(m.dir).multiplyScalar(radius);
   }
 
   trimPopulation(fragments, ledger) {
@@ -608,11 +763,15 @@ export class MinionSystem {
 
   nearestFragment(m, fragments) {
     let best = null;
-    let bestAngle = 0.9;
+    let bestScore = Infinity;
     for (const f of fragments.claimable()) {
       const a = m.dir.angleTo(f.dir);
-      if (a < bestAngle) {
-        bestAngle = a;
+      if (a > 2.4) continue; // 炸开的土可能散得比较远：宁愿多走几步，也别杵着不动
+      // 偏好「近 + 大」：大块一趟能填更多土，但为了一块大石头绕到星球背面就不值
+      const mass = Math.max(0.02, f.mass ?? 0.1);
+      const score = a * 0.55 + 0.55 / Math.sqrt(mass);
+      if (score < bestScore) {
+        bestScore = score;
         best = f;
       }
     }
@@ -636,39 +795,44 @@ export class MinionSystem {
 
   /** 把一块土就地填进坑里：只抬升这块土 footprint 大小的一小块地表，并留下实体土块 */
   _placeRepair(spot, crater, item, planet, fragments) {
-    const base = item?.size ?? PLANET_RADIUS * 0.05;
-    const s = item?.scale || new THREE.Vector3(base, base * 0.8, base);
-    const mass = Math.max(1e-6, item?.mass ?? 1);
-    // 守恒：这块土代表的土方(R³) = 质量 / 每R³坑的粘土数 × clamp补偿。
-    // 与碎块几何体积脱钩——几何只是外观，质量才是挖/搬/填三处共用的账。
-    const soilVolume = (mass / EJECTA.massPerR3) * CRATER_FILL.massToSoil;
-    const footprint = Math.max(s.x, s.z);
-    // 只影响这块土附近的坑面，不再用整坑半径做一个大穹顶；
-    // 但 footprint 要接近坑的核心半径，否则一块土只碰到坑的一小点。
-    const reach = clamp(
-      (footprint / PLANET_RADIUS) * 2.2,
-      Math.max(0.004, crater.radius * 0.55),
-      Math.max(0.012, crater.radius * 1.3),
-    );
-    // Planet.deform 内部把 reach 放大 2.8 倍且用 cos² 衰减，实际有效面积
-    // = π(R·reach)² × deformAreaK。用错面积会把抬升量放大约 2.3 倍 → 尖刺。
-    const localArea = Math.PI * Math.pow(PLANET_RADIUS * reach, 2) * CRATER_FILL.deformAreaK;
-    const craterArea = Math.PI * Math.pow(PLANET_RADIUS * crater.radius * 2.8, 2) * CRATER_FILL.deformAreaK;
-    const addedVolume = soilVolume;
-    // 坑壁越靠边越浅：按 deform 的 smooth 衰减算该落点的实际剩余深度，避免填出鼓包
+    if (!planet || typeof planet.heightAt !== 'function') return 0;
+    // 坑口用球冠面积算（之前拿弧长 π(R·radius·2.8)² 当面积，大坑虚高 2~3 倍）
+    const bowlAngle = Math.min(Math.PI * 0.98, crater.radius * 2.8);
+    const bowlArea =
+      2 * Math.PI * PLANET_RADIUS * PLANET_RADIUS * (1 - Math.cos(bowlAngle));
+
+    // 坑深一律从真实高度场回读，不再按面积公式反推。
+    // 旧算法 crater.depth -= 2·(fill·patchArea)/bowlArea 里 patchArea > bowlArea，
+    // 记账比真实抬升快 2 倍多：坑只填了四成就被判为填平并从列表删掉，
+    // 完整度（按真实地表采样）也就永远涨不回来。
+    const h0 = planet.heightAt(crater.dir);
+    if (!Number.isFinite(crater.baseHeight)) crater.baseHeight = h0 + Math.max(0, crater.depth);
+    const remaining = Math.max(0, crater.baseHeight - h0);
+    crater.depth = remaining;
+    if (!(crater.initialDepth > 0)) crater.initialDepth = Math.max(1e-4, remaining);
+    if (!(crater.volume > 0)) crater.volume = Math.max(1e-6, 0.5 * bowlArea * crater.initialDepth);
+    if (remaining <= CRATER_FILL.minDepth * PLANET_RADIUS) return 0;
+
+    // 每趟抬升按剩余坑深分摊；落点分散导致坑心只吃到一部分，乘补偿系数
+    const share = 1 / Math.max(2, CRATER_FILL.tripsPerCrater);
     const a = spot.angleTo(crater.dir);
     const t = clamp(a / Math.max(0.001, crater.radius * 2.8), 0, 1);
-    if (!(crater.initialDepth > 0)) crater.initialDepth = crater.depth;
     const localDepth = crater.initialDepth * Math.pow(Math.cos(t * Math.PI * 0.5), 2);
-    // 单块抬升封顶：不超过坑局部深度，也不超过星球半径的 1.5%，杜绝细长尖刺。
     const fill = clamp(
-      Math.min(addedVolume / localArea, localDepth),
-      PLANET_RADIUS * 0.0005,
-      Math.min(localDepth, PLANET_RADIUS * 0.015),
+      Math.min(remaining * share * 2.2, localDepth),
+      PLANET_RADIUS * 0.0008,
+      Math.min(remaining, PLANET_RADIUS * 0.03),
     );
-    if (planet && typeof planet.deform === 'function') planet.deform(spot, reach, fill);
-    // 坑的剩余深度按这块土实际抬起的体积扣，深坑仍然要很多趟
-    crater.depth -= (fill * localArea) / craterArea;
+
+    // 一次铺多大一片：跟坑口同量级（deform 内部再乘 2.8），大坑也不会只抬起一个点
+    const reach = clamp(crater.radius * 1.05, 0.004, 1.2);
+    if (typeof planet.deform === 'function') planet.deform(spot, reach, fill);
+
+    // 回读真实地表：回填了多少、还剩多少，都以高度场为准
+    const after = Math.max(0, crater.baseHeight - planet.heightAt(crater.dir));
+    const filled = Math.max(0, remaining - after);
+    crater.depth = after;
+    crater.volume = Math.max(0, crater.volume - 0.5 * bowlArea * filled);
     if (fragments && typeof fragments.placeAt === 'function' && item) {
       // 土块半嵌在新补好的地表里，成为修复的一部分；标记已归属，小人不会立刻又搬走
       fragments.placeAt(spot, item.size, item.geometry, item.material, planet, item.scale, {
@@ -742,6 +906,9 @@ export class MinionSystem {
       m.timer = 0;
       m.pendingDrop = false;
       m.squashHold = 0;
+      m.waveHold = 0;
+      m.hitCombo = 0;
+      m.hitComboT = 0;
       m.air.active = false;
       m.air.phase = 'up';
       m.air.t = 0;
@@ -754,6 +921,7 @@ export class MinionSystem {
       m.rag.flail = 0;
       m.rag.slack = 0;
       m.rag.slammed = false;
+      m.rag.blast = false;
       m.walkPhase = Math.random() * TAU;
       m.swaySeed = Math.random() * TAU;
       m.dir.set(Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1).normalize();

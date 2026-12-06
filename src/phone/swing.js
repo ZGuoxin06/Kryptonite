@@ -1,48 +1,50 @@
 /**
- * 挥动识别 · 速度 + 方向 分类器。
+ * 挥动识别 · 速度 + 方向 + 力感 分类器（自适应 / 多传感器融合）。
  *
- * 与 DOM 完全无关的纯模块，可以直接用 node 跑模拟样本测试：
- *   node swing_test.mjs ./swing.js
+ * 与 DOM 完全无关的纯模块，可以直接用 node 跑模拟样本测试。
  *
- * 算法：
- *   - 速度估计：线性加速度（优先用设备给的 e.acceleration，缺失时低通估重力再相减）
- *     对时间积分，加指数阻尼抑制漂移；一次挥动内记录峰值速度向量。
- *   - 方向判定：设备坐标系（x 右 / y 上 / z 垂直屏幕指向使用者）中峰值速度的主导轴：
- *       z 负向（朝电脑推出、远离使用者） → punch 拳击
- *       x / y 主导（横挥、竖劈）          → slash 斩击
- *       z 正向（拉回使用者）              → boom  爆破
- *   - 力度：峰值速度在 [minSpeed, fullSpeed] 上归一化 → power ∈ [powerFloor, 1]。
+ * 相比旧版的变化：
+ *   1) 自适应阈值：calibrate() 采集静止样本估出噪声底，阈值随设备灵敏度调整，
+ *      不再对安卓旗舰和小米入门机用同一套数字；
+ *   2) 方向判定：用「施力段净位移 + 峰值速度」加权，而不是只看瞬时速度向量，
+ *      手抖 / 挥到一半转向不会再把横斩判成拳击；
+ *   3) 陀螺仪融合：rotationRate 参与横 / 竖判定，平移（推 / 收）仍以加速度为准；
+ *   4) 回手去重：紧跟着上一招的反向弱挥自动丢弃，不再连出两招；
+ *   5) 平滑积分：积分用平滑加速度、爆发力用原始峰值，既稳又不丢爆发感。
  *
- * 招式映射集中在 DIRECTION_RULES：加新招式只需往表里加一条规则
- * （axis + sign，sign 为 0 表示不分正负）。
- *
- * 力感：除了峰值速度，还记录峰值线性加速度与加速度变化率（jerk），
- * 交给 core/force.js 换算成 C/B/A/S/SS/SSS 六档，供特效/笔刷/坑深联动。
+ * 输出格式与旧版完全一致（额外多了 gyroAxis / calibrated 等诊断字段），
+ * force.js / controller.js / 桌面链路无需改动即可继续工作。
  */
 import { forceFromSwing, gradeFromForce } from '../core/force.js';
 
 export const SWING_DEFAULTS = {
   // —— 信号处理 ——
   gravityTau: 0.3,     // 重力低通时间常数（s），仅在没有线性加速度的设备上用
-  gravityBand: 1.6,    // 只在 | |a| - 9.81 | 小于该值（≈静止）时才更新重力估计，
-                       // 避免剧烈挥动把重力拖偏、收尾时产生假回弹
-  velocityTau: 0.4,    // 速度积分阻尼（s）：抑制漂移，挥动峰值仍能跟上
+  gravityBand: 1.6,    // 只在 | |a| - 9.81 | 小于该值（≈静止）时才更新重力估计
+  velocityTau: 0.4,    // 速度积分阻尼（s）
+  smooth: 0.55,        // 积分用加速度的平滑系数（0=完全平滑，1=不平滑）
 
   // —— 挥动起止 ——
-  armAccel: 7.5,       // 起挥阈值：线性加速度模长 m/s²
-  disarmAccel: 2.5,    // 收尾阈值：低于该加速度视为动作结束
+  armAccel: 7.5,       // 未校准时的起挥阈值；校准后由噪声底自适应
+  armAccelMin: 3.0,    // 校准后起挥阈值下限，避免超灵敏设备误触
+  noiseK: 4.0,         // 起挥阈值 = max(armAccelMin, 静止噪声 × noiseK)
+  disarmAccel: 2.5,    // 未校准时收尾阈值；校准后 = max(1.2, 噪声 × 1.5)
   quietSamples: 3,     // 连续安静样本数（60Hz ≈ 50ms）
   minSwingMs: 100,     // 有效挥动最短时长
-  maxSwingMs: 650,     // 超时强制收尾，防止端着手机持续倾斜被当成挥动
-  cooldownMs: 320,     // 两次识别最小间隔（过滤出拳后的自然回手）
+  maxSwingMs: 650,     // 超时强制收尾
+  cooldownMs: 320,     // 两次识别最小间隔
+  reverseMs: 420,      // 反向回手过滤窗口
 
   // —— 速度 → 力度 ——
-  minSpeed: 0.55,      // 低于此峰值速度（m/s）视为无效挥动
-  fullSpeed: 3.2,      // 达到此峰值速度即 power = 1
-  powerFloor: 0.35,    // 有效挥动的最小力度
+  minSpeed: 0.55,
+  fullSpeed: 3.2,
+  powerFloor: 0.35,
 
   // —— 方向 ——
-  zDominance: 1.12,    // |vz| 至少是侧向最大分量的多少倍，才判为推 / 收
+  zDominance: 1.12,    // |vz| 至少是侧向最大分量的多少倍才判为推 / 收
+  dispWeight: 0.6,     // 方向判定里净位移的权重（其余给峰值速度）
+  gyroAxis: 55,        // 角速度模长（°/s）超过该值才参与横 / 竖判定
+  gyroMargin: 1.15,    // 主导旋转轴相对另一轴的领先倍数
 };
 
 /** 方向 → 招式 映射表（可扩展） */
@@ -54,30 +56,72 @@ export const DIRECTION_RULES = [
 ];
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const norm = (v) => Math.hypot(v.x, v.y, v.z);
 
 /** 峰值速度 → 归一化力度 */
 export function powerFromSpeed(speed, cfg = SWING_DEFAULTS) {
   const span = Math.max(0.0001, cfg.fullSpeed - cfg.minSpeed);
   const t = clamp((speed - cfg.minSpeed) / span, 0, 1);
-  const eased = Math.pow(t, 0.7); // 轻微前置曲线：中等挥速也有可观力度
+  const eased = Math.pow(t, 0.7);
   return clamp(cfg.powerFloor + (1 - cfg.powerFloor) * eased, 0, 1);
 }
 
-/** 峰值速度向量 → 招式（速度不足返回 null） */
-export function classifyVelocity(v, cfg = SWING_DEFAULTS, rules = DIRECTION_RULES) {
-  const speed = Math.hypot(v.x, v.y, v.z);
+/**
+ * 方向 → 招式。
+ * @param v 峰值速度向量（力度仍用它）
+ * @param extra.disp 施力段净位移，用来稳定方向
+ * @param extra.gyro 峰值角速度（已映射到设备坐标 x=beta, y=gamma, z=alpha）
+ */
+export function classifyVelocity(v, cfg = SWING_DEFAULTS, rules = DIRECTION_RULES, extra = {}) {
+  const speed = norm(v);
   if (!Number.isFinite(speed) || speed < cfg.minSpeed) return null;
 
-  const ax = Math.abs(v.x);
-  const ay = Math.abs(v.y);
-  const az = Math.abs(v.z);
+  // 峰值速度与净位移都归一化后加权，避免大幅挥动时位移量级压过速度
+  let dir = { x: v.x, y: v.y, z: v.z };
+  const vm = speed || 1;
+  const disp = extra.disp;
+  if (disp) {
+    const dm = norm(disp);
+    if (dm > 0.02) {
+      const w = clamp(cfg.dispWeight, 0, 0.85);
+      dir = {
+        x: (v.x / vm) * (1 - w) + (disp.x / dm) * w,
+        y: (v.y / vm) * (1 - w) + (disp.y / dm) * w,
+        z: (v.z / vm) * (1 - w) + (disp.z / dm) * w,
+      };
+    }
+  }
+
+  const ax = Math.abs(dir.x);
+  const ay = Math.abs(dir.y);
+  const az = Math.abs(dir.z);
   let axis = ax >= ay ? 'x' : 'y';
   if (az >= Math.max(ax, ay) * cfg.zDominance) axis = 'z';
 
-  const sign = v[axis] < 0 ? -1 : 1;
+  // 角速度只在横 / 竖之间裁决：绕 y 转 = 横挥，绕 x 转 = 竖劈；
+  // 推 / 收是平移，角速度通常很弱，不会把 punch / boom 抢走。
+  let gyroAxis = null;
+  const g = extra.gyro;
+  if (g) {
+    const gx = Math.abs(g.x);
+    const gy = Math.abs(g.y);
+    if (Math.max(gx, gy) > cfg.gyroAxis) {
+      if (gy > gx * cfg.gyroMargin) {
+        axis = 'x';
+        gyroAxis = 'x';
+      } else if (gx > gy * cfg.gyroMargin) {
+        axis = 'y';
+        gyroAxis = 'y';
+      }
+    }
+  }
+
+  const sign = dir[axis] < 0 ? -1 : 1;
   const rule = rules.find((r) => r.axis === axis && (r.sign === 0 || r.sign === sign));
   if (!rule) return null;
-  return { skill: rule.skill, id: rule.id, label: rule.label, axis, sign, speed };
+  return {
+    skill: rule.skill, id: rule.id, label: rule.label, axis, sign, speed, gyroAxis,
+  };
 }
 
 export class SwingDetector {
@@ -87,45 +131,120 @@ export class SwingDetector {
   }
 
   reset() {
+    const cfg = this.cfg;
     this.gravity = null;
     this.vel = { x: 0, y: 0, z: 0 };
     this.lastT = 0;
     this.lastAcc = null;
+    this.smoothAcc = null;
     this.seg = null;
     this.lastEmitT = -Infinity;
+    this.lastEmit = null;
+    this.noise = 0;
+    this.gyroBias = null;
+    this.calibrated = false;
+    this.armThreshold = cfg.armAccel;
+    this.disarmThreshold = cfg.disarmAccel;
+  }
+
+  /**
+   * 静止校准：建议开启体感后连续喂 30~40 个样本（约 0.5 秒）。
+   * 估出每轴噪声的合模长，据此设定起挥 / 收尾阈值，并记录重力向量。
+   * @param {Array<{x,y,z}>} accSamples 加速度样本（含重力或线性均可）
+   * @param {Array<{alpha,beta,gamma}>} gyroSamples 角速度样本，可空
+   * @returns {{noise:number,threshold:number,gravity:object}}
+   */
+  calibrate(accSamples = [], gyroSamples = []) {
+    const cfg = this.cfg;
+    const acc = accSamples.filter((s) => s && Number.isFinite(s.x));
+    if (acc.length >= 3) {
+      const mean = { x: 0, y: 0, z: 0 };
+      for (const s of acc) {
+        mean.x += s.x;
+        mean.y += s.y;
+        mean.z += s.z;
+      }
+      mean.x /= acc.length;
+      mean.y /= acc.length;
+      mean.z /= acc.length;
+      let variance = 0;
+      for (const s of acc) {
+        variance += (s.x - mean.x) ** 2 + (s.y - mean.y) ** 2 + (s.z - mean.z) ** 2;
+      }
+      this.noise = Math.sqrt(variance / (acc.length - 1));
+      this.gravity = { ...mean };
+    } else {
+      this.noise = cfg.armAccel / cfg.noiseK;
+    }
+    this.armThreshold = Math.max(cfg.armAccelMin, this.noise * cfg.noiseK);
+    this.disarmThreshold = Math.max(1.2, this.noise * 1.5);
+
+    const gs = (gyroSamples || []).filter((s) => s && Number.isFinite(s.beta));
+    if (gs.length >= 3) {
+      this.gyroBias = {
+        x: gs.reduce((a, s) => a + s.beta, 0) / gs.length,
+        y: gs.reduce((a, s) => a + s.gamma, 0) / gs.length,
+        z: gs.reduce((a, s) => a + s.alpha, 0) / gs.length,
+      };
+    }
+    this.calibrated = true;
+    return { noise: this.noise, threshold: this.armThreshold, gravity: this.gravity };
   }
 
   /**
    * 喂一个传感器样本。
-   * @param {number} t 毫秒时间戳（event.timeStamp 或 performance.now()）
-   * @param {{x:number,y:number,z:number}|null} incl 加速度（含重力，m/s²）
-   * @param {{x:number,y:number,z:number}|null} lin 线性加速度（不含重力，m/s²，可空）
-   * @returns {{skill:string,label:string,power:number,force:number,grade:string,speed:number,axis:string,sign:number,duration:number}|null}
-   *          一次挥动收尾时返回识别结果（含力感评级），其余情况返回 null
+   * @param {number} t 毫秒时间戳
+   * @param {{x,y,z}|null} incl 加速度（含重力，m/s²）
+   * @param {{x,y,z}|null} lin 线性加速度（不含重力，m/s²，可空）
+   * @param {{alpha,beta,gamma}|null} gyro 角速度（°/s，可空）
    */
-  push(t, incl, lin) {
+  push(t, incl, lin, gyro = null) {
     const cfg = this.cfg;
     if (!incl && !lin) return null;
 
     const dt = this.lastT ? clamp((t - this.lastT) / 1000, 0.002, 0.06) : 0;
     this.lastT = t;
 
-    const acc = this.linearFrom(incl, lin, dt);
-    if (!acc) return null;
+    const raw = this.linearFrom(incl, lin, dt);
+    if (!raw) return null;
 
-    // 积分 + 阻尼
+    // 积分用平滑值抗噪；爆发力仍取原始峰值，不损失“猛甩”的手感
+    const s = clamp(cfg.smooth, 0, 1);
+    const acc = this.smoothAcc
+      ? {
+          x: this.smoothAcc.x * (1 - s) + raw.x * s,
+          y: this.smoothAcc.y * (1 - s) + raw.y * s,
+          z: this.smoothAcc.z * (1 - s) + raw.z * s,
+        }
+      : raw;
+    this.smoothAcc = acc;
+
     const decay = Math.exp(-dt / cfg.velocityTau);
     this.vel.x = this.vel.x * decay + acc.x * dt;
     this.vel.y = this.vel.y * decay + acc.y * dt;
     this.vel.z = this.vel.z * decay + acc.z * dt;
-    const speed = Math.hypot(this.vel.x, this.vel.y, this.vel.z);
-    const aMag = Math.hypot(acc.x, acc.y, acc.z);
-    // 加速度变化率：味精一样的“爆发感”，比峰值速度更早出现；限幅防传感器尖峰
+    const speed = norm(this.vel);
+    const aMag = norm(raw);
+    const smoothMag = norm(acc);
     const prev = this.lastAcc;
     const jerk = prev && dt > 0
-      ? Math.min(3000, Math.hypot(acc.x - prev.x, acc.y - prev.y, acc.z - prev.z) / dt)
+      ? Math.min(3000, Math.hypot(raw.x - prev.x, raw.y - prev.y, raw.z - prev.z) / dt)
       : 0;
-    this.lastAcc = acc;
+    this.lastAcc = raw;
+
+    // 角速度映射到设备坐标：x=beta(绕 x 轴), y=gamma(绕 y 轴), z=alpha(绕 z 轴)
+    let g = null;
+    let gMag = 0;
+    if (gyro && Number.isFinite(gyro.beta) && Number.isFinite(gyro.gamma)) {
+      g = {
+        x: gyro.beta - (this.gyroBias?.x || 0),
+        y: gyro.gamma - (this.gyroBias?.y || 0),
+        z: (gyro.alpha || 0) - (this.gyroBias?.z || 0),
+      };
+      gMag = norm(g);
+    }
+
+    const disarmT = this.disarmThreshold;
 
     if (this.seg) {
       const seg = this.seg;
@@ -134,15 +253,24 @@ export class SwingDetector {
         seg.peakV = { x: this.vel.x, y: this.vel.y, z: this.vel.z };
       }
       if (aMag > seg.peakAccel) seg.peakAccel = aMag;
-      // 收手减速不算“挥得快”，只在施力段记录加速度变化率
-      if (aMag >= cfg.disarmAccel && jerk > seg.peakJerk) seg.peakJerk = jerk;
-      if (aMag >= cfg.disarmAccel) seg.quiet = 0;
+      // 施力段累计净位移：方向判定比瞬时速度稳得多
+      if (smoothMag >= disarmT * 0.6) {
+        seg.disp.x += this.vel.x * dt;
+        seg.disp.y += this.vel.y * dt;
+        seg.disp.z += this.vel.z * dt;
+      }
+      // 收手减速不算“挥得快”，只在施力段记录 jerk / 角速度
+      if (aMag >= disarmT && jerk > seg.peakJerk) seg.peakJerk = jerk;
+      if (g && gMag > seg.peakGyroMag) {
+        seg.peakGyroMag = gMag;
+        seg.peakGyro = g;
+      }
+      if (aMag >= disarmT) seg.quiet = 0;
       else seg.quiet += 1;
 
       const dur = t - seg.t0;
       if (seg.quiet >= cfg.quietSamples || dur >= cfg.maxSwingMs) {
         this.seg = null;
-        // 收尾清零速度，避免残余漂移影响下一挥的方向判断
         this.vel.x = 0;
         this.vel.y = 0;
         this.vel.z = 0;
@@ -151,13 +279,16 @@ export class SwingDetector {
       return null;
     }
 
-    if (aMag >= cfg.armAccel && t - this.lastEmitT >= cfg.cooldownMs) {
+    if (aMag >= this.armThreshold && t - this.lastEmitT >= cfg.cooldownMs) {
       this.seg = {
         t0: t,
         peakSpeed: speed,
         peakV: { x: this.vel.x, y: this.vel.y, z: this.vel.z },
         peakAccel: aMag,
-        peakJerk: aMag >= cfg.armAccel ? jerk : 0,
+        peakJerk: aMag >= disarmT ? jerk : 0,
+        peakGyroMag: 0,
+        peakGyro: null,
+        disp: { x: 0, y: 0, z: 0 },
         quiet: 0,
       };
     }
@@ -168,12 +299,25 @@ export class SwingDetector {
     const dur = t - seg.t0;
     if (dur < this.cfg.minSwingMs) return null;
 
-    const cls = classifyVelocity(seg.peakV, this.cfg);
+    const cls = classifyVelocity(seg.peakV, this.cfg, DIRECTION_RULES, {
+      disp: seg.disp,
+      gyro: seg.peakGyro,
+    });
     if (!cls) return null;
 
+    // 回手去重：紧跟上一招的反向弱挥直接丢掉（出拳后的自然收手）
+    const last = this.lastEmit;
+    if (last && t - last.t < this.cfg.reverseMs) {
+      const d = cls.speed < last.speed * 0.72;
+      const dot = seg.peakV.x * last.dir.x + seg.peakV.y * last.dir.y + seg.peakV.z * last.dir.z;
+      const vm = norm(seg.peakV) * norm(last.dir) || 1;
+      if (d && dot / vm < -0.35) return null;
+    }
+
     this.lastEmitT = t;
+    this.lastEmit = { t, speed: cls.speed, dir: { ...seg.peakV } };
     const power = Math.round(powerFromSpeed(cls.speed, this.cfg) * 1000) / 1000;
-    // 加速度主导：轻挥即使速度不低也拿不到高评级，猛甩一下就能冲上 S/SS/SSS
+    // 加速度主导：轻挥即使速度不低也拿不到高评级
     const force = forceFromSwing({
       peakAccel: seg.peakAccel,
       peakJerk: seg.peakJerk,
@@ -194,6 +338,8 @@ export class SwingDetector {
       gradeName: grade.name,
       peakAccel: Math.round(seg.peakAccel * 10) / 10,
       duration: Math.round(dur),
+      gyroAxis: cls.gyroAxis,
+      calibrated: this.calibrated,
     };
   }
 
@@ -208,8 +354,7 @@ export class SwingDetector {
       this.gravity = { x: incl.x, y: incl.y, z: incl.z };
       return null;
     }
-    // 只在接近静止（模长≈g）时更新重力估计，运动段保持重力方向不变
-    const nearRest = Math.abs(Math.hypot(incl.x, incl.y, incl.z) - 9.81) < cfg.gravityBand;
+    const nearRest = Math.abs(norm(incl) - 9.81) < cfg.gravityBand;
     if (nearRest) {
       const k = 1 - Math.exp(-(dt || 1 / 60) / cfg.gravityTau);
       this.gravity.x += (incl.x - this.gravity.x) * k;

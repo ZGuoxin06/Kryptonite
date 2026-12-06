@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FRAGMENT_PHYSICS, IMPACT_FEEDBACK, ORBIT_GRAVITY, PLANET_RADIUS } from '../core/config.js';
+import { FRAGMENT_PHYSICS, IMPACT_FEEDBACK, ORBIT_GRAVITY, PLANET_RADIUS, SURFACE_CRUST } from '../core/config.js';
 
 /** 破坏产生的缺口，等待小人修补 */
 export class Crater {
@@ -47,6 +47,263 @@ export class Fragments {
     this.mats = ['#b98a63', '#ad7d57', '#c4946e', '#a2764f'].map(
       (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, flatShading: true }),
     );
+    this.crust = null; // 地表碎石壳层：由 Ejecta 注入共享几何后初始化
+  }
+
+  /* ---------------- 星球实体碎石层 ----------------
+   * 从表面到球心，每一层都是真实碎石块，不是贴图也不是特效。
+   * 挖开多深就露出多深的石头；爆炸时 takeCrust() 把命中处的石头直接抛飞，
+   * 同一块石头（几何/颜色/尺寸/朝向/身份）贯穿 星球 → 太空 → 落地。
+   * InstancedMesh 只用来省 draw call，每块石头有独立 slot 身份。
+   */
+
+  /** 第 layer 层的块数：半径越小块越少，密度大致恒定 */
+  _crustLayerCount(layer) {
+    const cfg = SURFACE_CRUST;
+    const r = PLANET_RADIUS - layer * cfg.layerStep;
+    if (r < PLANET_RADIUS * 0.08) return 0;
+    return Math.max(6, Math.round(cfg.count * (r / PLANET_RADIUS) ** 2));
+  }
+
+  initCrust(ejecta, planet = this.planet) {
+    this.clearCrust();
+    if (!ejecta || !ejecta.variants || !ejecta.variants.length) return;
+    const cfg = SURFACE_CRUST;
+    const variants = ejecta.variants;
+    let total = 0;
+    for (let layer = 0; layer < cfg.layers; layer += 1) total += this._crustLayerCount(layer);
+    const per = Math.ceil(total / variants.length);
+    const meshes = variants.map((v, vi) => {
+      const mesh = new THREE.InstancedMesh(v.geo, ejecta.chunkMaterial, per);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.name = `planet-crust-${vi}`;
+      this.group.add(mesh);
+      return mesh;
+    });
+    this.crust = {
+      slots: [],
+      meshes,
+      perVariant: per,
+      colors: ejecta.materials.map((m) => new THREE.Color(m.color)),
+      freeInstances: [],
+      nextInstance: 0,
+      nextId: 0,
+      layerCursor: new Array(cfg.layers).fill(0),
+      lastRefresh: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      lastRefill: 0,
+      takenTotal: 0,
+      exposedCount: 0,
+      _m: new THREE.Matrix4(),
+      _q: new THREE.Quaternion(),
+      _qYaw: new THREE.Quaternion(),
+      _s: new THREE.Vector3(),
+      _p: new THREE.Vector3(),
+      _zero: new THREE.Matrix4().makeScale(0, 0, 0),
+    };
+    for (let layer = 0; layer < cfg.layers; layer += 1) {
+      const n = this._crustLayerCount(layer);
+      for (let k = 0; k < n; k += 1) this._spawnCrustSlot(layer, planet);
+    }
+    this._refreshCrust(planet);
+    this._flushCrust();
+  }
+
+  clearCrust() {
+    if (!this.crust) return;
+    for (const mesh of this.crust.meshes) this.group.remove(mesh);
+    this.crust = null;
+  }
+
+  /** 在指定深度层生成一块实体碎石，占用一个实例位（征用过的实例位优先回收） */
+  _spawnCrustSlot(layer, planet = this.planet) {
+    const c = this.crust;
+    if (!c) return null;
+    const cfg = SURFACE_CRUST;
+    let instance;
+    if (c.freeInstances.length) {
+      instance = c.freeInstances.pop();
+    } else {
+      if (c.nextInstance >= c.perVariant * c.meshes.length) return null;
+      instance = c.nextInstance;
+      c.nextInstance += 1;
+    }
+    const variant = (instance / c.perVariant) | 0;
+    const idx = instance % c.perVariant;
+
+    // 每层按 Fibonacci 球均匀铺开，层间相位错开 —— 挖开后不会看到整齐的柱子。
+    const layerN = Math.max(1, this._crustLayerCount(layer));
+    const k = c.layerCursor[layer]++;
+    const y = 1 - (((k + 0.5) % layerN) / layerN) * 2;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = (k + layer * 0.61803398875) * Math.PI * (3 - Math.sqrt(5));
+    const dir = new THREE.Vector3(Math.cos(theta) * r, y, Math.sin(theta) * r);
+    if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+    dir.normalize();
+
+    const size = cfg.minSize + Math.pow(Math.random(), 1.6) * (cfg.maxSize - cfg.minSize);
+    const slot = {
+      id: c.nextId++,
+      dir,
+      layer,
+      depth: layer === 0 ? -0.05 : layer * cfg.layerStep, // 表层永远露出
+      variant,
+      idx,
+      size,
+      sx: size * (0.8 + Math.random() * 0.45),
+      sy: size * (0.62 + Math.random() * 0.5),
+      sz: size * (0.8 + Math.random() * 0.45),
+      yaw: Math.random() * TAU,
+      colorIdx: (Math.random() * c.colors.length) | 0,
+      exposed: false,
+      taken: false,
+    };
+    c.slots.push(slot);
+    return slot;
+  }
+
+  _writeCrustSlot(slot, planet = this.planet) {
+    const c = this.crust;
+    if (!c) return;
+    const mesh = c.meshes[slot.variant];
+    // 被征用飞走、或还埋在星球内部的块都不画 —— 挖开到它的深度它才现身。
+    if (slot.taken || !slot.exposed) {
+      mesh.setMatrixAt(slot.idx, c._zero);
+      mesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
+    const n = _placeNormal.copy(slot.dir);
+    let floor = PLANET_RADIUS + slot.sy * (1 - SURFACE_CRUST.seat);
+    if (planet && typeof planet.surfaceRadius === 'function') {
+      floor = planet.surfaceRadius(slot.dir) + slot.sy * (1 - SURFACE_CRUST.seat);
+      if (typeof planet.surfaceNormal === 'function') planet.surfaceNormal(slot.dir, n);
+    }
+    n.normalize();
+    c._p.copy(slot.dir).multiplyScalar(floor);
+    c._q.setFromUnitVectors(_up, n);
+    c._qYaw.setFromAxisAngle(_up, slot.yaw);
+    c._q.multiply(c._qYaw);
+    c._s.set(slot.sx, slot.sy, slot.sz);
+    c._m.compose(c._p, c._q, c._s);
+    mesh.setMatrixAt(slot.idx, c._m);
+    mesh.setColorAt(slot.idx, c.colors[slot.colorIdx]);
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }
+
+  /**
+   * 按当前高度场重算每层石头的显露状态。
+   * 被挖掉的深度超过某块的埋深，它就贴到新的坑壁/坑底上 —— 星球内部
+   * 因此是实心的、可继续破坏的，而不是挖出一层平滑的空壳。
+   */
+  _refreshCrust(planet = this.planet) {
+    const c = this.crust;
+    if (!c || !planet || typeof planet.surfaceRadius !== 'function') return;
+    const margin = SURFACE_CRUST.revealMargin;
+    let exposed = 0;
+    for (const slot of c.slots) {
+      if (slot.taken) continue;
+      const surf = planet.surfaceRadius(slot.dir);
+      const base = typeof planet.baseHeightAt === 'function' ? planet.baseHeightAt(slot.dir) : 0;
+      const dug = PLANET_RADIUS + base - surf; // 该方向被挖掉的深度（世界单位）
+      const show = dug >= slot.depth - margin;
+      if (show !== slot.exposed) {
+        slot.exposed = show;
+        this._writeCrustSlot(slot, planet);
+      } else if (show) {
+        // 地表继续变形时，已显露的石头跟着贴面，不会悬空或陷进去
+        this._writeCrustSlot(slot, planet);
+      }
+      if (show) exposed += 1;
+    }
+    c.exposedCount = exposed;
+  }
+
+  _flushCrust() {
+    if (!this.crust) return;
+    for (const mesh of this.crust.meshes) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  /**
+   * 爆炸征用：取命中处最近、最浅的实体石头（刚被挖开的坑壁优先）。
+   * 返回的 slot 自带几何变体/颜色/尺寸/朝向，Ejecta 直接沿用它们抛飞。
+   */
+  takeCrust(dir, count, planet = this.planet) {
+    const c = this.crust;
+    if (!c || !dir || count <= 0) return [];
+    // 先按最新高度场刷新，保证刚炸开的那一层已经显露出来
+    this._refreshCrust(planet);
+    const list = [];
+    for (const s of c.slots) {
+      if (s.taken) continue;
+      const ang = Math.acos(clamp(s.dir.dot(dir), -1, 1));
+      // 距离优先；已显露的优先；同距离下浅层优先
+      list.push({ s, score: ang + (s.exposed ? 0 : 0.65) + s.depth * 0.12 });
+    }
+    list.sort((a, b) => a.score - b.score);
+    const chosen = [];
+    while (chosen.length < count) {
+      if (!list.length) {
+        // 实体块耗尽（极端连炸）：就地补一层，仍是先有石头再飞，不是凭空生成飞行特效
+        let added = 0;
+        for (let k = 0; k < SURFACE_CRUST.refillBatch && chosen.length + added < count; k += 1) {
+          const s = this._spawnCrustSlot(0, planet);
+          if (!s) break;
+          s.exposed = true;
+          added += 1;
+          list.push({ s, score: Math.acos(clamp(s.dir.dot(dir), -1, 1)) });
+        }
+        if (!added) break;
+        list.sort((a, b) => a.score - b.score);
+      }
+      const { s } = list.shift();
+      s.taken = true;
+      this._writeCrustSlot(s, planet);
+      c.takenTotal += 1;
+      if (s.exposed) c.exposedCount = Math.max(0, c.exposedCount - 1);
+      chosen.push(s);
+      // 实例位留给日后补充，但 slot 身份随石头进入飞行态
+      c.freeInstances.push(s.variant * c.perVariant + s.idx);
+      const at = c.slots.indexOf(s);
+      if (at >= 0) c.slots.splice(at, 1);
+    }
+    this._flushCrust();
+    return chosen;
+  }
+
+  /** 低频维持显露状态与实体密度；只改地表实例，不碰飞行中的碎石。
+   *  用真实时钟而不是帧累计：低帧率下坑壁的石头也会按时露出来。 */
+  updateCrust(dt, planet = this.planet) {
+    const c = this.crust;
+    if (!c) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - c.lastRefresh >= SURFACE_CRUST.refreshInterval * 1000) {
+      c.lastRefresh = now;
+      this._refreshCrust(planet);
+    }
+    if (now - c.lastRefill >= SURFACE_CRUST.refillInterval * 1000) {
+      c.lastRefill = now;
+      if (c.slots.length < SURFACE_CRUST.refillAt) {
+        for (let k = 0; k < SURFACE_CRUST.refillBatch; k += 1) {
+          this._spawnCrustSlot((Math.random() * SURFACE_CRUST.layers) | 0, planet);
+        }
+      }
+    }
+    this._flushCrust();
+  }
+
+  crustStats() {
+    const c = this.crust;
+    if (!c) return null;
+    return {
+      total: c.slots.length + c.takenTotal,
+      exposed: c.exposedCount,
+      taken: c.takenTotal,
+      capacity: c.perVariant * c.meshes.length,
+    };
   }
 
   /**
@@ -74,13 +331,13 @@ export class Fragments {
     const mu = ORBIT_GRAVITY.mu;
 
     {
-      // 大小不一致：0.02–0.095R；力度越大块越大
-      // 以小土块为主：随机值做幂次偏移，大多数块 0.006–0.03R，只留少量大块
+      // 大小不一致：0.007–0.035R（整体再碎一档，原来最大块近 0.06R，看着像整块石头）
+      // 以小土块为主：随机值做幂次偏移，大多数块 0.005–0.02R，只留少量稍大的
       const size =
         PLANET_RADIUS *
-        (0.01 + Math.pow(Math.random(), 2.4) * 0.045) *
+        (0.007 + Math.pow(Math.random(), 2.4) * 0.028) *
         (0.85 + 0.35 * power);
-      const sizeNorm = Math.min(1, size / (PLANET_RADIUS * 0.11));
+      const sizeNorm = Math.min(1, size / (PLANET_RADIUS * 0.075));
       const lightness = 1 - sizeNorm;
       // 小块轻、飞得快而远；大块重、飞得慢而近
       const speedFactor = 0.65 + lightness * 1.0 + power * 0.15;
@@ -331,6 +588,9 @@ export class Fragments {
             f.grounded = false;
             f.resting = true;
             vel.set(0, 0, 0);
+            // 停稳即可被捡：这块原来直接 continue，跳过了下面的 fly→orbit 切换，
+            // 结果提前落定的碎石永远停在 fly 相，小人的 claimable() 一直看不到它们。
+            if (f.phase === 'fly') f.phase = 'orbit';
           }
         } else {
           f.groundTime = 0;
@@ -474,7 +734,9 @@ export class Fragments {
     n.normalize();
     mesh.position.copy(d).multiplyScalar(floor);
     mesh.quaternion.setFromUnitVectors(_up, n);
-    mesh.rotateOnWorldAxis(n, Math.random() * TAU);
+    // 落地朝向：默认随机；由爆炸抛来的碎石传 opts.yaw，延续它飞行时的自转，
+    // 落地后看起来还是"同一块石头"，而不是换成另一个随机朝向的模型。
+    mesh.rotateOnWorldAxis(n, Number.isFinite(opts.yaw) ? opts.yaw : Math.random() * TAU);
 
     const item = {
       mesh,
@@ -499,6 +761,7 @@ export class Fragments {
       dead: false,
       placed: true,
       repaired: !!opts.repaired,
+      crustId: Number.isFinite(opts.crustId) ? opts.crustId : null, // 与飞行段同一块石头的身份
     };
     this.group.add(mesh);
     this.items.push(item);
@@ -519,6 +782,7 @@ export class Fragments {
     }
     this.items = [];
     this.pending.length = 0;
+    this.clearCrust();
   }
 }
 

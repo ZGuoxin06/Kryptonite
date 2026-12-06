@@ -264,6 +264,16 @@ export function poseFor(m) {
     }
   }
 
+  // 打招呼：右臂高举、来回挥两下（NPC 悬停互动触发；覆盖常规手臂姿态）
+  if (m.waveHold > 0 && !m.air.active && !m.carry && (m.state === 'idle' || m.state === 'fetch')) {
+    const wv = Math.sin(m.phase * 17);
+    axr = -0.12 + wv * 0.12;
+    azr = 2.02 + wv * 0.3;
+    elbR = -0.34 - Math.abs(wv) * 0.18;
+    headZ += 0.07;
+    lean -= 0.03;
+  }
+
   // 全身低频随机摇摆：所有非 ragdoll 姿态都带一点松弛的 QQ 感
   if (m.state !== 'ragdoll') {
     const s1 = swayNoise(p, m.swaySeed || 0);

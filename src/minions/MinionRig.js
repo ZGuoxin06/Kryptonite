@@ -16,6 +16,9 @@ import {
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
+/** 整体体型倍率：骨骼、网格、抱块、拖尾统一放大 */
+export const MINION_SCALE = 2;
+
 const B = {
   hips: 0, spine: 1, chest: 2, head: 3,
   shL: 4, elL: 5, haL: 6,
@@ -442,6 +445,7 @@ function makeBones() {
 export function createMinionRig(index) {
   const mat = bodyMatCache[index % bodyMatCache.length];
   const group = new THREE.Group();
+  group.scale.setScalar(MINION_SCALE);
   const bodyRig = new THREE.Group();
   group.add(bodyRig);
 
@@ -449,8 +453,8 @@ export function createMinionRig(index) {
   const mesh = new THREE.SkinnedMesh(ONESIE_GEO, mat);
   mesh.frustumCulled = false;
   bodyRig.add(mesh, list[B.hips]);
-  // 先更新骨骼世界矩阵，再计算 inverse bind（Skeleton 构造时读取 matrixWorld）
-  bodyRig.updateMatrixWorld(true);
+  // 先更新骨骼世界矩阵（含 root 缩放），再计算 inverse bind（Skeleton 构造时读取 matrixWorld）
+  group.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(list);
   mesh.bind(skeleton);
 
@@ -588,8 +592,10 @@ export function attachCarry(rig, fragment = null) {
     );
     mesh.scale.set(0.035, 0.03, 0.032);
   }
-  // 抱在胸前：小人总高 0.13，手在 y≈0.037，石头举到胸口 y≈0.062、略向前
-  mesh.position.set(0, 0.062, 0.028);
+  // 抱在胸前：小人总高 0.13，手在 y≈0.037。按石头实际半径外移，
+  // 大块往前下方挪、小块贴胸，避免大石头直接插进身体里（看起来像穿模的贴图）。
+  const cr = Math.max(mesh.scale.x, mesh.scale.y, mesh.scale.z);
+  mesh.position.set(0, 0.05 + cr * 0.6, 0.026 + cr * 0.75);
   rig.bodyRig.add(mesh);
   rig.carry = mesh;
   return mesh;

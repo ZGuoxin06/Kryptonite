@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { brushScale, PLANET_RADIUS, POWER, RINGS, SEGMENTS, SKILLS } from '../core/config.js';
+import { brushScale, skillBrushScale, PLANET_RADIUS, POWER, RINGS, SEGMENTS, SKILLS } from '../core/config.js';
 import { craterVolume, planBurst } from '../fx/ejectaMath.js';
 import { strikeFor } from '../core/force.js';
 
@@ -18,14 +18,23 @@ export class SkillSystem {
     this.ejecta = null;
     this._volBefore = null;
 
-    this.cooldowns = { punch: 0, slash: 0, boom: 0 };
+    this.cooldowns = { punch: 0, slash: 0, boom: 0, laser: 0 };
     this.rings = [];
+    /** 飞行中的攻击：等具象武器命中才结算破坏，ttl 兜底防止破坏被吞掉 */
+    this.pending = [];
   }
 
   /**
    * 释放技能。
    * force=true 时忽略冷却（摄像头/捏压/拉伸这些自带节流的通道用，
    * 保证“识别到就一定出效果”，不会被 1.5s 的爆炸冷却悄悄吞掉）。
+   */
+  /**
+   * 释放技能。这里只做「起手」：设冷却、算出这一击的评级，然后把具象武器放出去。
+   * 真正的地形破坏 / 账本 / impact 事件统一在武器命中帧结算（见 _resolve），
+   * 否则会出现「坑已经挖好、导弹还在半空」的错位。
+   *
+   * force=true 时忽略冷却（摄像头/手机连续出拳走这条，保证不被 cooldown 吞掉）。
    */
   cast(skill, dir, power = 1, force = false, opts = {}) {
     if (!force && this.cooldowns[skill] > 0) return false;
@@ -38,24 +47,69 @@ export class SkillSystem {
     // 力感评级：这一击临时放大笔刷范围与冲击深度，不改玩家的全局笔刷设置
     const strike = strikeFor(opts.grade, opts.force);
 
-    // 本次事件实际挖掉多少土：变形前快照，变形后按真实高度差统计（与 power 双挂钩）
+    const hasFx = !!(this.fx && typeof this.fx.impact === 'function');
+    const job = {
+      done: false,
+      ttl: 0.95, // 用游戏 dt 计时（与特效同一时钟），远长于最长动画 0.54s
+      skill, d, p, cfg, strike, opts, hasFx,
+      resolve: null,
+    };
+    job.resolve = () => {
+      if (job.done) return; // 命中回调与超时兜底只会生效一次
+      job.done = true;
+      this._resolve(job);
+    };
+    this.pending.push(job);
+
+    if (hasFx) {
+      // ImpactFx 会先把武器放出去，命中帧回调 onHit：先结算破坏，再铺贴片/碎屑/火光
+      this.fx.impact({
+        skill,
+        dir: d,
+        power: p,
+        radiusScale: skillBrushScale(skill) * strike.brush,
+        grade: strike.grade.id,
+        fxBoost: strike.fx,
+        force: Number.isFinite(opts.force) ? opts.force : p,
+        charge: Math.min(1, Math.max(0, Number(opts.charge) || 0)),
+        onHit: job.resolve,
+      });
+    } else {
+      // 没有特效层的旧运行方式：立即结算，行为不变
+      job.resolve();
+    }
+    return true;
+  }
+
+  /** 武器命中帧：改高度场、记账、抛碎石、广播命中事件 */
+  _resolve(job) {
+    const { skill, d, p, cfg, strike, opts, hasFx } = job;
+
+    // 快照必须在 deform 前一刻做：飞行期间可能有别的攻击改过高度场
     const volBefore = this._volBefore && this._volBefore.length === this.planet.count
       ? this._volBefore
       : (this._volBefore = new Float32Array(this.planet.count));
     volBefore.set(this.planet.heights);
 
-    // 笔刷 × 力度统一放大破坏尺寸：笔刷调大，拳/斩/爆的坑一起变大
-    const radius = cfg.radius * brushScale() * strike.brush * (POWER.radiusBase + POWER.radiusGain * p);
+    const radius = cfg.radius * skillBrushScale(skill) * strike.brush * (POWER.radiusBase + POWER.radiusGain * p);
     const count = Math.max(3, Math.round(cfg.fragments * strike.brush * (POWER.fragmentBase + POWER.fragmentGain * p)));
-    // cfg.depth 以 R 为单位：星球放大后坑仍然同比变深
     const depthScale = PLANET_RADIUS;
 
-    if (skill === 'slash') {
+    if (skill === 'laser') {
+      // 一阳指：前后各挖一个几乎打通球心的细孔，视觉上是一条贯穿星球的光路
+      const exit = d.clone().negate();
+      const hole = cfg.depth * depthScale * strike.depth * p;
+      this.planet.deform(d, radius, -hole);
+      this.planet.deform(exit, radius, -hole);
+      this.craters.push({ dir: d.clone(), radius, depth: hole });
+      this.craters.push({ dir: exit, radius, depth: hole });
+      this.planet.flashAt(exit, Math.min(1, 0.2 + 0.4 * p));
+    } else if (skill === 'slash') {
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
       if (axis.lengthSq() < 0.001) axis.set(1, 0, 0);
       axis.normalize();
 
-      for (let i = -4; i <= 4; i++) {
+      for (let i = -4; i <= 4; i += 1) {
         const q = new THREE.Quaternion().setFromAxisAngle(axis, i * 0.043);
         const sd = d.clone().applyQuaternion(q).normalize();
         const depth = cfg.depth * depthScale * strike.depth * (1 - Math.abs(i) * 0.14) * p;
@@ -69,9 +123,8 @@ export class SkillSystem {
     }
 
     this.planet.flashAt(d, Math.min(1, 0.16 + 0.4 * p));
-    this.planet.bounce((skill === 'boom' ? 0.14 + 0.14 * p : 0.05 + 0.05 * p) * strike.shake);
+    this.planet.bounce((skill === 'boom' ? 0.14 + 0.14 * p : skill === 'laser' ? 0.1 + 0.08 * p : 0.05 + 0.05 * p) * strike.shake);
 
-    // 本次事件挖掉的土方（R³）：变形前后高度场差值，整球统计
     const craterVol = craterVolume({
       heights: this.planet.heights,
       baseHeights: volBefore,
@@ -83,68 +136,58 @@ export class SkillSystem {
       reachRad: Math.PI,
       radius: PLANET_RADIUS,
     });
-    // 碎石实体预算 = 碎片池余量（已在场 + 排队等待生成 + 空中未落地，都占名额）
     const pending = this.fragments.pending ? this.fragments.pending.length : 0;
     const budget = Math.max(
       0,
       this.fragments.max - this.fragments.items.length - pending - (this.ejecta ? this.ejecta.flyingCount() : 0),
     );
-    // 块数与单块尺寸都由坑体积反推（不是固定条数）；power 同时影响初速
     const plan = planBurst({ power: p, skill, craterVol, budget });
     let spawnCount = 0;
     if (this.ejecta) {
-      // 飞行碎石由 Ejecta 在 'impact' 事件里生成（同一次 cast、同一 power/方向），
-      // 落地后转成 Fragments 持久实体，交给小人搬运。
       spawnCount = plan.count;
     } else {
-      // 没有 Ejecta 的旧运行方式：保持原有碎片行为
       spawnCount = count;
       this.fragments.spawn(d, count, {
         power: p,
         skill,
-        spread: (skill === 'boom' ? 0.62 : skill === 'slash' ? 0.42 : 0.34) * brushScale() * strike.brush,
-        // 冲量方向以实际炸点为准；每块按自身质量和相对炸点角度得到不同速度
+        spread: (skill === 'boom' ? 0.62 : skill === 'slash' ? 0.42 : 0.34) * skillBrushScale(skill) * strike.brush,
         blastDir: d,
       });
     }
-    // 挖掉多少土 = 待搬运多少质量：Σ碎块质量 = massPerR3 × 实测坑体积（坑与碎石同一质量账）
     this.ledger.strip(this.ejecta ? plan.massTotal : cfg.clayCost);
-    // 任务 A：有特效层就交给 ImpactFx（贴片/碎屑/冲击波/闪光），没有则用旧单环；
-    // 贴片/冲击波范围也随笔刷放大，和真实坑口对齐
-    if (this.fx) {
-      this.fx.impact({
-        skill,
-        dir: d,
-        power: p,
-        radiusScale: brushScale() * strike.brush,
-        grade: strike.grade.id,
-        fxBoost: strike.fx,
-        force: Number.isFinite(opts.force) ? opts.force : p,
-      });
-    } else {
+
+    // 没有特效层时退回旧单环；有特效层时命中视觉由 ImpactFx 的 hit 阶段铺
+    if (!hasFx) {
       this.spawnRing(d, radius * (skill === 'boom' ? 2.8 : 2.0) * (0.75 + 0.35 * p), skill === 'boom' ? '#ffb27a' : '#bfe9ff');
     }
 
-    // 实际命中范围：与 deform 的核心半径一致；斩击要把 9 个采样点的跨度也算进去
     const hitAngle = skill === 'slash' ? radius + 4 * 0.043 : radius * 1.25;
-    // 命中反馈只走 bus（Game 震屏/顿帧、MinionSystem 布偶、PhoneRemote 回推各自订阅）
     this.bus.emit('impact', {
       skill, dir: d, power: p, hitAngle, craterVolume: craterVol, plan,
       grade: strike.grade.id,
       force: Number.isFinite(opts.force) ? opts.force : p,
+      // 破坏延后后，PhoneRemote 不能再靠同步 pending 回执，改为随事件带手机 id
+      phoneId: opts.phoneId || null,
+      reportGrade: opts.reportGrade || strike.grade.id,
     });
     this.bus.emit('fragment', { count: spawnCount, mass: this.ejecta ? plan.massTotal : cfg.clayCost });
-    return true;
-  }
-
-  cooldownRatio(skill) {
-    return Math.min(1, Math.max(0, this.cooldowns[skill] / SKILLS[skill].cooldown));
   }
 
   update(dt) {
+    // 兜底：特效层因 clear / 页面隐藏 / 动画被打断而没能回调时，也要把破坏放出来
+    if (this.pending.length) {
+      for (const job of this.pending) {
+        if (job.done) continue;
+        job.ttl -= dt;
+        if (job.ttl <= 0) job.resolve();
+      }
+      this.pending = this.pending.filter((job) => !job.done);
+    }
+
     this.cooldowns.punch = Math.max(0, this.cooldowns.punch - dt);
     this.cooldowns.slash = Math.max(0, this.cooldowns.slash - dt);
     this.cooldowns.boom = Math.max(0, this.cooldowns.boom - dt);
+    this.cooldowns.laser = Math.max(0, this.cooldowns.laser - dt);
 
     for (const r of this.rings) {
       r.t += dt;
@@ -179,7 +222,14 @@ export class SkillSystem {
     this.rings.push({ mesh, material, t: 0, life: 0.5 });
   }
 
+  /** HUD 冷却圈：剩余冷却比例，1=刚出手、0=已就绪 */
+  cooldownRatio(skill) {
+    const total = SKILLS[skill]?.cooldown ?? 0;
+    if (!(total > 0)) return 0;
+    return Math.min(1, Math.max(0, (this.cooldowns[skill] ?? 0) / total));
+  }
+
   clearCooldowns() {
-    this.cooldowns = { punch: 0, slash: 0, boom: 0 };
+    this.cooldowns = { punch: 0, slash: 0, boom: 0, laser: 0 };
   }
 }

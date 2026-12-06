@@ -16,17 +16,20 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export const EJECTA = {
   /** 碎石总体积 / 坑体积（同一配比适用于所有技能，保证「同尺寸=同质量」） */
-  volRatio: 1.08e-4, // 相对最初 0.6×（此前 0.65×）同步 ×0.6³：块数/总质量不变，单块视觉尺寸 0.6×
+  // 再碎一档：总碎石视觉体积 ×0.46（5.0e-5/1.08e-4），块数上限同步提高，
+  // 单块直径降到原来的约 0.65×。总质量仍由 massPerR3×坑体积守恒（密度自动变大）。
+  volRatio: 5.0e-5,
   /** 质量标定：每 1 R³ 炸掉的土折合多少黏土单位（与 ClayLedger 同一货币） */
   massPerR3: 1.6,
   minCraterVolume: 1e-5, // R³，太小的坑不出实体石块（只出尘）
-  chunkMinR: 0.0036, // 碎屑级下限（最初 0.6×）：单块最小缩放半径（R）
-  chunkMaxR: 0.0228, // 上限同步缩小（0.6×）：大块也变成小碎石，总量仍由坑体积守恒
+  chunkMinR: 0.0020, // 碎屑级下限：单块最小缩放半径（R）
+  chunkMaxR: 0.0120, // 上限同步缩小：大块也变成小碎石，总量仍由坑体积守恒
   shapeFill: 0.55, // 体积代理系数（几何非实心球的填充率）
   countMin: 4,
-  countMax: 160, // 与 MAX_FRAGMENTS 对齐：每块落地都是可被小人搬运的实体
-  countMeanSize: 0.0108, // 平均块径为最初的 0.6×（此前 0.65×）；volRatio 同步 ×0.6³，块数不变
-  poolMax: 320, // 飞行碎石 InstancedMesh 池（所有爆发共享，落地即腾位；≥2 次满爆发）
+  countMax: 280, // 与 MAX_FRAGMENTS 对齐：块数上限提高，单块才能真的变小
+  countMeanSize: 0.0075, // 目标平均块径（未饱和时按它反推块数）：小坑出几十块，大坑才封顶 280
+  poolMax: 840, // 飞行碎石 InstancedMesh 池（所有爆发共享，落地即腾位；≈3 次满爆发）
+  geomVariants: 4, // 碎石形状变体数：每套顶点扰动不同，避免所有块看起来一模一样
   gravity: 3.4, // R/s²（旧基准），Ejecta 内部按星球半径/慢放系数换算
   drag: 0.018, // 基础低阻力：先稳定绕行，落地段由 Ejecta 渐进加大
   speedBase: 0.62, // 初速整体倍率 = base + gain·power
@@ -42,19 +45,54 @@ export const EJECTA = {
   rimMinFrac: 0.55, // 出生环带：坑缘内侧 55%–95%
   rimMaxFrac: 0.95,
   orbitLift: 0.35, // 兼容旧字段：未带 orbitLane 的块仍用这个抬升高度
-  // 赤道环带高度（R）：环绕块在赤道面内、距地表这一区间入轨，形成有厚度的环。
+  // 环绕轨道高度（R）：距地表这一区间入轨，形成有厚度的碎片带。
   orbitLaneMin: 0.26,
   orbitLaneMax: 0.42,
+  // 多层平行赤道的同心环带：每条轨道都是水平圆（圆心在自转轴上、半径各不同），
+  // 但分在若干不同高度的环层里 —— 不再全部挤在赤道一个平面上。
+  orbitLayers: 5, // 环层数（奇数：含赤道层，上下对称）
+  orbitLayerMax: 0.5, // 最外环层距赤道面的高度（R）
+  orbitLayerJitter: 0.03, // 层内高度抖动（R）：避免看起来像刻度线
+  orbitBand: 0.035, // 兼容旧字段：未分层时的薄带半厚度
+  // 环层约束：把碎片垂直收进所属环层的弹簧（相当于环面约束力）。
+  ringPlaneK: 3.2, // 垂直刚度：软一点，碎片要飞一段才并轨，看得出是从炸点飞出来的
+  ringPlaneDamp: 2.0, // 垂直阻尼
+  // 水平同心圆条数（半径档位）：离散成几圈，从上方看是清晰的同心圆而不是一片糊带。
+  orbitRings: 4,
+  orbitRingJitter: 0.006, // 半径档位抖动（R）：避免看起来像刻度线
   orbitDecayStart: 4.8, // 绕行约一圈后开始渐进加大阻力
   orbitDecayRate: 0.13, // 每秒叠加的额外阻力
   // 供需平衡：碎石在轨绕行，地上待搬碎片少时才放行落地，避免全部堆在地表排队。
   orbitHoldMin: 9, // 环绕块最短绕行时间（s）：飘久一点
   orbitHoldMax: 18, // 环绕块最长绕行时间（s）：随机错峰
   landQueueMax: 7, // 地上未认领碎片上限：达到就暂缓落地，等小人搬走再补
-  landInterval: 2.2, // 相邻两块落地的最小间隔（s）：匹配小人搬运速率（7并发/14s≈2s一块）
+  landInterval: 0.45, // 相邻两块落地的最小间隔（s）：只用于错帧，堆积由 landQueueMax 门控
   reorbitLift: 0.3, // 门控关闭时擦地碎石被抬回轨道的高度（R）
   reorbitSpeed: 1.03, // 重新入轨速度相对圆轨道的倍率（略高，防止立刻再坠）
   hardCap: 32, // 硬上限：超过就强制落地，避免碎石永远挂天上
+
+  /** 破坏度驱动：星球被挖得越空，天上环绕的碎石越多、绕得越久。 */
+  damageFull: 3.2, // R³，当前缺失土方达到此值时破坏度视为 1（标定：约 4–6 次大爆炸）
+  orbitDamageGain: 0.08, // 破坏满级时额外提升的环绕比例（0.92 → 1.0）
+  damageHoldGain: 0.8, // 破坏满级时环绕时长延长倍率
+  damageQueueCut: 0.6, // 破坏满级时地上待搬上限收紧比例（少落地、多留天上）
+
+  /** 地形跟随：入轨引导半径贴着当前经度的真实地表起伏（坑上下凹、凸起上凸）。 */
+  orbitDecaySpan: 12, // 绕行保持时间到期后，再用这么久把轨道降到地表（螺旋落地）
+  terrainFollowK: 10, // 入轨引导弹簧刚度（只在 orbitSettleTime 内生效，之后纯引力飞椭圆）
+  terrainFollowDamp: 4.5, // 入轨引导阻尼：抑制并轨震荡（ζ≈0.71，过渡不猛拽）
+  terrainTangentK: 2.2, // 保留：仅入轨过渡期微调切向，避免第一圈就掉
+  // 椭圆轨道：切向初速 = 圆速度 ×(1 + 0..orbitEccMax)。
+  // 出生点即近地点，偏心率 e = k²-1，所以不同块远地点高低不同，
+  // 绕到远地点时速度自然变慢（开普勒第二定律），形成真实椭圆而不是匀速圆。
+  // 只做「贴地的小椭圆」：e≤0.13，远地点最多 1.3 倍轨道半径（约 6.4 世界单位），
+  // 恰好贴着星球外侧绕，不会飞出镜头。
+  orbitEccMax: 0.06, // 初速超出量：k∈1.02~1.06 → e∈0.04~0.12，远地点约 1.08~1.28 倍
+  orbitSettleTime: 3.0, // 入轨过渡时长（s）：先按真实弹道飞出去，再被引力捕获收进轨道
+  // 远轨软边界：半径超过 maxOrbitR·R 时叠加一个指向球心的回复加速度，
+  // 兜底防止任何轨道飘出可视范围（正常 e 下不会触发）。
+  maxOrbitR: 1.8,
+  orbitBoundK: 26,
 };
 
 /**
@@ -124,8 +162,9 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
   const sizes = [];
   let rawVolume = 0;
   for (let i = 0; i < count; i += 1) {
-    // 幂律偏小：多数是小碎块，少量大块
-    const u = Math.pow(rng(), 1.8);
+    // 尺寸分布：指数调低到 1.4，块径更均匀 —— 不再有特别大的「石头」，
+    // 整体看起来是碎屑而不是随机大块（重标定后最大块也压得更小）。
+    const u = Math.pow(rng(), 1.4);
     const size = EJECTA.chunkMinR + (EJECTA.chunkMaxR - EJECTA.chunkMinR) * u;
     sizes.push(size);
     rawVolume += size ** 3 * EJECTA.shapeFill;
@@ -151,9 +190,11 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
 
   const speedScale = EJECTA.speedBase + EJECTA.speedGain * p;
   const span = sizeHi - sizeLo || 1;
-  // 一次爆发的环绕块共用同一个绕行方向（顺行或逆行），形成一条方向一致的赤道环带，
-  // 而不是每块各绕各的随机大圆。
-  const orbitSign = rng() < 0.5 ? -1 : 1;
+  // 全局统一绕行方向：所有爆发、所有环绕块都朝同一侧绕（角动量 y 分量恒正）。
+  // 轨道本身都是平行赤道的同心圆，只是半径不同。
+  const orbitSign = 1;
+  // 环层：把碎片分到几个离散高度上，形成一叠平行赤道的同心圆环。
+  const layerN = Math.max(1, Math.round(EJECTA.orbitLayers));
   const chunks = [];
   let sizeMin = Infinity;
   let sizeMax = 0;
@@ -177,6 +218,17 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
     // 每块再叠一点随机抖动，避免落点整齐地停在一个环带上，而是铺开覆盖整颗球
     const vUp = (EJECTA.upMin + EJECTA.upLight * light) * speedScale * (0.8 + rng() * 0.4);
     const willOrbit = rng() < EJECTA.orbitFrac;
+    // 环层高度：离散分层（0、±1、±2…），层内再叠一点抖动，
+    // 这样从侧面看是一叠平行赤道的环，而不是一条赤道线。
+    const layerIdx = Math.min(layerN - 1, Math.floor(rng() * layerN));
+    const layerT = layerN > 1 ? (layerIdx / (layerN - 1)) * 2 - 1 : 0;
+    const orbitY = layerT * EJECTA.orbitLayerMax + (rng() - 0.5) * 2 * EJECTA.orbitLayerJitter;
+    // 水平半径也离散成几条，形成一圈圈同心圆。
+    const ringN = Math.max(1, Math.round(EJECTA.orbitRings));
+    const rIdx = Math.min(ringN - 1, Math.floor(rng() * ringN));
+    const rT = ringN > 1 ? rIdx / (ringN - 1) : 0;
+    const orbitLane = EJECTA.orbitLaneMin + rT * (EJECTA.orbitLaneMax - EJECTA.orbitLaneMin)
+      + (rng() - 0.5) * 2 * EJECTA.orbitRingJitter;
     const vTan = willOrbit
       ? EJECTA.orbitTan * speedScale * (0.85 + rng() * 0.3)
       : (EJECTA.tanMin + EJECTA.tanLight * light) * speedScale * (0.2 + rng() * 1.6);
@@ -191,13 +243,16 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
       // 这样落点会围绕炸点随机撒开（有近有远、四面八方），供小人散开搬运。
       flightAz: rng() * Math.PI * 2,
       orbit: willOrbit,
-      // 赤道环：所有环绕块固定在星球赤道面（局部 y=0）内绕行。
-      // orbitAzOffset 决定进入赤道环的经度：以炸点所在经度为基准展开 ±108°，
-      // 所以环带仍从炸点附近"长出来"，但轨道面统一为赤道。
-      orbitAzOffset: (rng() - 0.5) * Math.PI * 1.2,
-      orbitLane: EJECTA.orbitLaneMin + rng() * (EJECTA.orbitLaneMax - EJECTA.orbitLaneMin),
+      // 平行赤道的同心圆：每条轨道都是水平圆，绕同一方向。
+      //   orbitY     —— 该块所属环层高度（±orbitLayerMax·R，离散分层）；
+      //   orbitLane  —— 水平圆半径（相对地表高度），各块不同 → 同心圆；
+      //   orbitSign  —— 全局固定 1，所有块同向。
+      // 出生点不再预设经度：环绕块和抛物块一样从炸点坑缘真实飞出，
+      // 之后靠引力 + 环层弹簧逐步并轨，不会凭空出现在赤道上。
+      orbitY,
+      orbitLane,
       orbitSign,
-      // 绕行时长纯随机（不按质量分级），落点由随机相位决定，铺满赤道各地。
+      // 绕行时长纯随机（不按质量分级），落点由随机相位决定，铺满星球各地。
       orbitHold: EJECTA.orbitHoldMin + rng() * (EJECTA.orbitHoldMax - EJECTA.orbitHoldMin),
       lateral: willOrbit ? 0 : (rng() - 0.5) * 2 * vTan * 0.35,
       spin: 0.6 + rng() * 1.6,

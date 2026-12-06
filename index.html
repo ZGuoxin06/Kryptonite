@@ -102,6 +102,29 @@
       </div>
     </header>
 
+    <aside class="integrity" id="integrity-panel" data-state="pristine" aria-label="星球完整度">
+      <div class="integrity-ring">
+        <svg viewBox="0 0 72 72" aria-hidden="true">
+          <circle class="ir-track" cx="36" cy="36" r="30"></circle>
+          <circle class="ir-bar" id="integrity-bar" cx="36" cy="36" r="30"></circle>
+        </svg>
+        <span class="ir-num"><b id="integrity-val">100</b><i>%</i></span>
+      </div>
+      <div class="integrity-body">
+        <div class="integrity-head">
+          <span class="integrity-title">星球完整度</span>
+          <span class="integrity-state" id="integrity-state">原始</span>
+        </div>
+        <p class="integrity-warn" id="integrity-warn">地表破损，生态已停摆</p>
+        <ul class="integrity-stats">
+          <li><span>树</span><b id="stat-tree">0</b></li>
+          <li><span>屋</span><b id="stat-house">0</b></li>
+          <li><span>田</span><b id="stat-farm">0</b></li>
+          <li><span>牲口</span><b id="stat-animal">0</b></li>
+        </ul>
+      </div>
+    </aside>
+
     <aside class="rail rail-left">
       <button class="mode on" data-mode="mold" title="捏">捏</button>
       <button class="mode" data-mode="smash" title="砸">砸</button>
@@ -128,6 +151,13 @@
         </svg>
         <span class="cd"></span>
       </button>
+      <button class="skill" data-skill="laser" title="一阳指 [4]">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M12 21V3"/><circle cx="12" cy="3" r="1.8" fill="currentColor" stroke="none"/>
+          <path d="M5 8l2 2M19 8l-2 2" opacity=".6"/>
+        </svg>
+        <span class="cd"></span>
+      </button>
     </aside>
 
     <footer class="hud-bottom">
@@ -136,11 +166,17 @@
       <span class="brush" title="笔刷范围：拖动滑块 / [ ] 键 / Shift+滚轮调节，堆土/挖土/技能共用">
         <span class="brush-label">笔刷</span>
         <b id="brush-val" class="brush-val">0.090</b>
-        <input id="brush-range" class="brush-range" type="range" min="0.012" max="0.32" step="0.001" value="0.09" aria-label="笔刷范围">
+        <input id="brush-range" class="brush-range" type="range" min="0.001" max="0.32" step="0.001" value="0.09" aria-label="笔刷范围">
         <span id="brush-dot" class="brush-dot" title="笔刷尺寸示意（星球上有贴地预览圈）"></span>
       </span>
       <span class="sep"></span>
-      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · 拖动笔刷滑块/[ ]/Shift+滚轮 调笔刷（球面圈=范围） · 1/2/3 技能</span>
+      <span class="timescale" title="时间流逝速度：拖动滑块让公转、小人、生态、碎石一起加速或放慢">
+        <span class="timescale-label">时间</span>
+        <input id="time-range" class="time-range" type="range" min="0.5" max="5" step="0.25" value="1" aria-label="时间流逝速度">
+        <b id="time-val" class="time-val">1.00×</b>
+      </span>
+      <span class="sep"></span>
+      <span class="hint">左键堆土 · 右键挖走 · 滚轮缩放 · 拖动笔刷滑块/[ ]/Shift+滚轮 调笔刷（球面圈=范围） · 1/2/3/4 技能（4=一阳指） · 鼠标掠过小人：它会跟你打招呼 · 点击小人：第三人称跟随（ESC 退出）</span>
       <span class="sep"></span>
       <button id="btn-reset">重置星球</button>
     </footer>

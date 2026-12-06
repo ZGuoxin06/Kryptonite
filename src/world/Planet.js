@@ -619,7 +619,7 @@ export class Planet {
    * 高度场双线性采样（星球本地方向）。dir 不必归一化。
    * 网格与 SphereGeometry 一致：row = θ/π·RINGS，col = φ/2π·SEGMENTS，φ = atan2(z, -x)。
    */
-  heightAt(dir) {
+  heightAt(dir, field = this.heights) {
     const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
     const theta = Math.acos(clamp(dir.y / len, -1, 1));
     const phi = Math.atan2(dir.z, -dir.x);
@@ -629,7 +629,7 @@ export class Planet {
     const c0 = Math.min(SEGMENTS - 1, Math.floor(colF));
     const u = rowF - r0;
     const v = colF - c0;
-    const h = this.heights;
+    const h = field;
     const i00 = r0 * COLS + c0;
     const i01 = i00 + 1;
     const i10 = (r0 + 1) * COLS + c0;
@@ -637,6 +637,36 @@ export class Planet {
     const top = h[i00] * (1 - v) + h[i01] * v;
     const bottom = h[i10] * (1 - v) + h[i11] * v;
     return top * (1 - u) + bottom * u;
+  }
+
+  /** 基准（未破坏）地表高度采样：用来判断某个方向被挖掉了多深 */
+  baseHeightAt(dir) {
+    return this.heightAt(dir, this.baseHeights);
+  }
+
+  /**
+   * 当前星球缺失土方（R³）：Σ max(0, baseHeight − height) × 面积元。
+   * 供 Ejecta 判断"星球被破坏得有多空"——越空，天上环绕的碎石越多。
+   * 按 2° 步长抽样经纬网格，避免每帧遍历全部顶点；小人补坑后会自动下降。
+   */
+  damageVolume() {
+    const h = this.heights;
+    const b = this.baseHeights;
+    const d = this.dirs;
+    const dTheta = Math.PI / Math.max(1, RINGS - 1);
+    const dPhi = (Math.PI * 2) / Math.max(1, COLS - 1);
+    const stepTheta = Math.max(1, Math.round((Math.PI / 90) / dTheta)); // ≈2°
+    const stepPhi = Math.max(1, Math.round((Math.PI / 90) / dPhi));
+    let vol = 0;
+    for (let row = 0; row < ROWS; row += stepTheta) {
+      const sinT = Math.sin((row / Math.max(1, RINGS - 1)) * Math.PI);
+      for (let col = 0; col < COLS; col += stepPhi) {
+        const i = row * COLS + col;
+        const deficit = b[i] - h[i];
+        if (deficit > 0) vol += deficit * Math.max(0, sinT);
+      }
+    }
+    return vol * dTheta * dPhi * PLANET_RADIUS * PLANET_RADIUS * stepTheta * stepPhi;
   }
 
   /**

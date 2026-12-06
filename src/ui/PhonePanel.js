@@ -93,11 +93,20 @@ export class PhonePanel {
         const res = await fetch('./api/net');
         const data = await res.json();
         const ip = (data && data.preferred) || location.hostname;
-        // 手机体感需要 secure context：优先用 server.mjs 的 https 端口（默认 5174），旧版无 https 时回退 http
+        // 优先级：受信任公网隧道 > 局域网自签 HTTPS > http 兜底
+        const tunnel = String((data && data.publicUrl) || '').trim().replace(/\/$/, '');
         const secure = !!(data && data.https === true && Number(data.httpsPort));
         const port = secure ? `:${data.httpsPort}` : location.port ? `:${location.port}` : '';
-        const url = `${secure ? 'https:' : location.protocol}//${ip}${port}/phone.html`;
+        const url = tunnel
+          ? `${tunnel}/phone.html`
+          : `${secure ? 'https:' : location.protocol}//${ip}${port}/phone.html`;
         this.urlEl.textContent = url;
+        const tipEl = this.root.querySelector('.kp-tip');
+        if (tipEl) {
+          tipEl.innerHTML = tunnel
+            ? '推 = 拳 · 横/竖 = 斩 · 回收 = 爆<br />点 = 捏 · 长按 = 蓄力爆<br />挥得越快，破坏越强<br />已启用受信任 HTTPS · 扫码即用，无需证书设置'
+            : '推 = 拳 · 横/竖 = 斩 · 回收 = 爆<br />点 = 捏 · 长按 = 蓄力爆<br />挥得越快，破坏越强<br />首次打开：警告页「高级 → 继续前往」';
+        }
         const qr = window.qrcode(0, 'M');
         qr.addData(url);
         qr.make();

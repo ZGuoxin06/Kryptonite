@@ -44,8 +44,8 @@ const CSS = `
 .kc-tip { margin-top: 7px; color: #5f6674; font-size: 8.5px; line-height: 1.7; }
 `;
 
-const SKILL_NAME = { punch: '拳击', slash: '斩击', boom: '爆炸' };
-const SKILL_COLOR = { punch: '#f2c58a', slash: '#bfe9ff', boom: '#ff9a5e' };
+const SKILL_NAME = { punch: '拳击', slash: '斩击', boom: '如来神掌', laser: '一阳指' };
+const SKILL_COLOR = { punch: '#f2c58a', slash: '#bfe9ff', boom: '#ff9a5e', laser: '#9ff0ff' };
 const HAND_COLORS = ['#8fcbb8', '#f2c58a'];
 // MediaPipe Hands 21 点骨骼拓扑
 const BONES = [

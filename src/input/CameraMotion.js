@@ -1,12 +1,14 @@
-import { HandGestureTracker, fistScore, palmInfo } from './camera-gesture.js';
+import { HandGestureTracker, fistScore, palmInfo, isOneFinger } from './camera-gesture.js';
 import { CameraPanel } from '../ui/CameraPanel.js';
+import { gradeFromForce } from '../core/force.js';
 
 /**
  * 桌面摄像头体感（任务 B）：getUserMedia + MediaPipe Hand Landmarker（本地 vendor）。
  *
- * 只保留两招：
- *   ① 握拳保持 ~200ms → boom（爆炸）
- *   ② 拳/掌朝镜头推近（z 变小 + 手掌变大）→ punch（打裂星球），推速 → 力度
+ * 三招：
+ *   ① 握拳朝屏幕推 → punch（导弹连击）
+ *   ② 张掌朝屏幕推 → boom（如来神掌）
+ *   ③ 竖起食指指向屏幕 → laser（一阳指，激光贯穿星球）
  * 摄像头端的斩击/回收映射已删除；手机 swing.js 不受影响。
  *
  * 与手机桥走同一条 cast → SkillSystem → impact 管线（冷却、震屏、HUD、任务 A 特效都复用）。
@@ -117,10 +119,10 @@ export class CameraMotion {
     await this.panel.attach(stream);
     this.running = true;
     this.panel.setRunning(true);
-    this.panel.setState('已开启 · 握拳 0.2 秒 = 炸 · 推拳 = 打裂', 'ok');
+    this.panel.setState('已开启 · 握拳推=导弹 · 张掌推=神掌 · 竖食指=一阳指', 'ok');
     this.panel.setGestureDebug('检测中…');
     this.game.hud.setSource('摄像头体感', true);
-    this.game.hud.setHint('摄像头体感已开启：握拳保持 0.2 秒 = 炸开 · 拳面朝镜头推 = 打裂');
+    this.game.hud.setHint('摄像头体感：握拳推=导弹连击 · 张掌推=如来神掌 · 竖起食指指向屏幕=一阳指贯穿');
     this.loop();
   }
 
@@ -171,7 +173,7 @@ export class CameraMotion {
 
     if (this.noHandNoted) {
       this.noHandNoted = false;
-      this.panel.setState('已开启 · 握拳 0.2 秒 = 炸 · 推拳 = 打裂', 'ok');
+      this.panel.setState('已开启 · 握拳推=导弹 · 张掌推=神掌 · 竖食指=一阳指', 'ok');
     }
     this.lastHandAt = now;
 
@@ -184,7 +186,8 @@ export class CameraMotion {
       const parts = hands.slice(0, 2).map((lms, i) => {
         const palm = palmInfo(lms);
         const size = palm ? (palm.size * 100).toFixed(0) : '-';
-        return `手${i + 1} ${fistScore(lms)}/4指 ${size}`;
+        const point = isOneFinger(lms) ? ' 一阳指' : '';
+        return `手${i + 1} ${fistScore(lms)}/4指 ${size}${point}`;
       });
       this.panel.setGestureDebug(parts.join(' · '));
     }
@@ -209,17 +212,21 @@ export class CameraMotion {
 
   fire(move) {
     const boom = move.skill === 'boom';
-    // 爆炸只打在有球体的地方：以屏幕中心射线命中球面为准；球体不在画面里就不炸。
+    const laser = move.skill === 'laser';
+    // 爆炸 / 一阳指打在屏幕中心射线命中的球面上；球体不在画面里就不发。
     // 没有指针的摄像头通道不能用 pointerDir（它在未命中时会回退成相机朝向，造成“无球体也爆炸”）。
-    const dir = boom ? this.game.centerAimDir() : this.game.pointer.pointerDir();
-    if (boom && !dir) {
-      this.panel.setGestureDebug('没对准星球 · 这次不炸');
+    const dir = boom || laser ? this.game.centerAimDir() : this.game.pointer.pointerDir();
+    if ((boom || laser) && !dir) {
+      this.panel.setGestureDebug('没对准星球 · 这次不出招');
       return;
     }
-    // 与键鼠 / 手机一致：走同一条 cast → SkillSystem → impact 管线。
-    // 爆炸由手势自身节流，忽略技能冷却，确保“识别到就一定有反应”。
-    this.game.cast(move.skill, dir, move.power, boom);
-    this.panel.showMove(move);
+    // 推近速度 → 力感评级（朝向屏幕的加速度越快，档位越高、特效越猛）
+    const speed = Number(move.speed) || 0;
+    const force = Math.min(1, Math.max(0, 0.28 + speed * 0.42));
+    const grade = gradeFromForce(force);
+    // 连续攻击：拳击 / 掌击都忽略技能冷却，回拳越快打得越密
+    this.game.cast(move.skill, dir, move.power, true, { grade: grade.id, force, tilt: laser });
+    this.panel.showMove({ ...move, grade: grade.id, force });
   }
 
   stop(text = '已关闭') {

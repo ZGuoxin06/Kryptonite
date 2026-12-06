@@ -19,6 +19,7 @@ export class PointerProvider {
     this.available = true;
     this.raycaster = new THREE.Raycaster();
     this.ndc = new THREE.Vector2();
+    this.moved = false; // 指针是否真正动过：没动过就不画贴地预览圈，免得开局中心冒出一个圈
     this.orbiting = false;
     this.stacking = false;
     this.lastX = 0;
@@ -88,6 +89,7 @@ export class PointerProvider {
 
   onMove = (e) => {
     this.updateNdc(e);
+    this.moved = true;
     const now = performance.now();
     this.moveSamples.push({ t: now, x: e.clientX, y: e.clientY });
     while (this.moveSamples.length > 2 && now - this.moveSamples[0].t > 120) this.moveSamples.shift();
@@ -141,6 +143,11 @@ export class PointerProvider {
 
   onWheel = (e) => {
     e.preventDefault();
+    // Shift + 滚轮：调笔刷范围（滑块与 [ ] 键的等价操作），不缩放镜头
+    if (e.shiftKey) {
+      this.handlers.onBrushAdjust?.(e.deltaY > 0 ? -1 : 1);
+      return;
+    }
     this.rig.zoom(e.deltaY);
   };
 
@@ -153,6 +160,11 @@ export class PointerProvider {
     else if (e.key === '2') this.handlers.onSkill('slash', this.pointerDir());
     // 爆炸必须落在球体上：指针没打到球面就不触发
     else if (e.key === '3') this.handlers.onSkill('boom', this.aimDir());
+    // 4 = 一阳指：沿屏幕中心射线贯穿星球
+    else if (e.key === '4') this.handlers.onSkill('laser', this.aimDir());
+    // [ / ] 缩小 / 放大笔刷
+    else if (e.key === '[') this.handlers.onBrushAdjust?.(-1);
+    else if (e.key === ']') this.handlers.onBrushAdjust?.(1);
   };
 
   /**

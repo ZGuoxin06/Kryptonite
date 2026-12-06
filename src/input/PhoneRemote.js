@@ -8,7 +8,8 @@ import { decodeGradeFromPower, encodeGradeInPower, gradeFromForce, strikeFor } f
  * 只读取鼠标当前瞄准方向，不拦截任何鼠标事件。
  */
 const STALE_MS = 4000;
-const GAP = { punch: 90, slash: 110, boom: 180, stack: 50 };
+// 连发通道：拳击 / 掌击没有攻击间隔，这里只做“防同帧重复”的最小防抖
+const GAP = { punch: 55, slash: 70, boom: 50, laser: 90, stack: 40, charge: 0 };
 
 export class PhoneRemote {
   constructor(game) {
@@ -20,7 +21,7 @@ export class PhoneRemote {
     this.usingPhoneSource = false;
     this.es = null;
 
-    game.bus.on('impact', ({ skill, power, grade, force }) => this.onImpact(skill, power, { grade, force }));
+    game.bus.on('impact', (e) => this.onImpact(e.skill, e.power, e));
     this.timer = window.setInterval(() => this.sweep(), 1000);
   }
 
@@ -97,10 +98,20 @@ export class PhoneRemote {
 
   dispatch(phoneId, action) {
     const kind = String(action.kind || '');
-    if (kind !== 'punch' && kind !== 'slash' && kind !== 'boom' && kind !== 'stack') return;
+
+    // 蓄力预览：只画光环，不产生伤害，所以不参与下面的招式分发
+    if (kind === 'charge') {
+      const progress = Math.min(1, Math.max(0, Number(action.power) || 0));
+      const sent = String(action.grade || '');
+      const grade = /^(C|B|A|S|SS|SSS)$/.test(sent) ? strikeFor(sent, progress).grade : null;
+      this.game.previewCharge({ skill: String(action.skill || 'slash'), progress, grade });
+      return;
+    }
+
+    if (kind !== 'punch' && kind !== 'slash' && kind !== 'boom' && kind !== 'laser' && kind !== 'stack') return;
 
     const now = performance.now();
-    const gap = GAP[kind] || 80;
+    const gap = GAP[kind] || 60;
     if (now - (this.lastAt[kind] || 0) < gap) return;
     this.lastAt[kind] = now;
 
@@ -114,8 +125,10 @@ export class PhoneRemote {
       : (wire.grade || gradeFromForce(force).id);
     const strike = strikeFor(gradeId, force);
     const power = Math.min(1, Math.max(speedPower, force * 0.95));
+    const charge = Math.min(1, Math.max(0, Number(action.charge) || (kind === 'slash' ? force : 0)));
     const game = this.game;
-    const dir = game.pointer.pointerDir();
+    // 一阳指沿屏幕中心打；其余技能跟随指针
+    const dir = kind === 'laser' ? (game.centerAimDir() || game.pointer.pointerDir()) : game.pointer.pointerDir();
 
     if (kind === 'stack') {
       const before = game.ledger.get('surface');
@@ -124,19 +137,21 @@ export class PhoneRemote {
       return;
     }
 
+    // 破坏现在延后到武器命中帧，同步 pending 会被提前清空，所以把回执信息
+    // 直接塞进本次攻击参数，由 SkillSystem 结算时随 impact 事件带回。
     this.pending = { phoneId, skill: kind, grade: strike.grade.id };
-    try {
-      game.cast(kind, dir, power, false, { grade: strike.grade.id, force });
-    } finally {
-      this.pending = null;
-    }
+    game.cast(kind, dir, power, kind !== 'slash', {
+      grade: strike.grade.id, force, charge, phoneId, reportGrade: strike.grade.id,
+      tilt: kind === 'laser',
+    });
   }
 
   onImpact(skill, power, meta = {}) {
     const pending = this.pending;
-    if (!pending || pending.skill !== skill) return;
-    this.pending = null;
-    this.report(pending.phoneId, skill, power, meta.grade || pending.grade);
+    const phoneId = meta.phoneId || (pending && pending.skill === skill ? pending.phoneId : null);
+    if (!phoneId) return;
+    if (pending && pending.skill === skill) this.pending = null;
+    this.report(phoneId, skill, power, meta.reportGrade || meta.grade || (pending && pending.grade));
   }
 
   report(phoneId, skill, power, grade = 'C') {

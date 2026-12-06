@@ -21,7 +21,7 @@ export class StartScreen {
 
   onKey = (e) => {
     if (!this.open) return;
-    if (e.key === '1' || e.key === '2' || e.key === '3') {
+    if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
       e.stopImmediatePropagation();
       e.preventDefault();
       return;

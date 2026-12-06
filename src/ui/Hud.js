@@ -1,6 +1,15 @@
-import { BRUSH } from '../core/config.js';
+import { BRUSH, ECO_TREE_INTEGRITY, TIME } from '../core/config.js';
 
-/** DOM HUD：生态值、粘土存量、输入源、技能冷却 */
+/** 完整度状态：阈值见 Hud#setIntegrity */
+const INTEGRITY_LABEL = {
+  pristine: '原始',
+  fine: '完好',
+  worn: '磨损',
+  hurt: '破损',
+  broken: '崩坏',
+};
+
+/** DOM HUD：生态值、星球完整度、粘土存量、输入源、技能冷却 */
 export class Hud {
   constructor(handlers) {
     this.ecoBar = document.querySelector('#eco-bar');
@@ -14,6 +23,25 @@ export class Hud {
     this.brushVal = document.querySelector('#brush-val');
     this.brushDot = document.querySelector('#brush-dot');
     this.brushRange = document.querySelector('#brush-range');
+    this.timeRange = document.querySelector('#time-range');
+    this.timeVal = document.querySelector('#time-val');
+
+    // 星球完整度面板：环形进度 + 状态标签 + 星球上的生态计数
+    this.irPanel = document.querySelector('#integrity-panel');
+    this.irBar = document.querySelector('#integrity-bar');
+    this.irVal = document.querySelector('#integrity-val');
+    this.irState = document.querySelector('#integrity-state');
+    this.irWarn = document.querySelector('#integrity-warn');
+    this.statEls = {
+      tree: document.querySelector('#stat-tree'),
+      house: document.querySelector('#stat-house'),
+      farm: document.querySelector('#stat-farm'),
+      animal: document.querySelector('#stat-animal'),
+    };
+    // r=30 → 周长 188.5，正好等于 CSS 里的 stroke-dasharray
+    this.ringLen = 2 * Math.PI * 30;
+    this.integrity = 1;
+    this.dropTimer = 0;
 
     // 力感评级浮标：自注入，避免改 index.html；只在手机/带评级的命中时出现
     this.gradeEl = document.createElement('div');
@@ -54,6 +82,15 @@ export class Hud {
       this.brushRange.addEventListener('input', () => handlers.onBrushSet?.(Number(this.brushRange.value)));
     }
 
+    // 时间流逝倍率：滑块 → Game.setTimeScale，钳制与显示同步只有一处
+    if (this.timeRange) {
+      this.timeRange.min = String(TIME.min);
+      this.timeRange.max = String(TIME.max);
+      this.timeRange.step = String(TIME.step);
+      this.timeRange.value = String(TIME.default);
+      this.timeRange.addEventListener('input', () => handlers.onTimeScale?.(Number(this.timeRange.value)));
+    }
+
     document.querySelector('#btn-input').addEventListener('click', handlers.onInputCycle);
     document.querySelector('#btn-reset').addEventListener('click', handlers.onReset);
   }
@@ -71,6 +108,13 @@ export class Hud {
     }
   }
 
+  /** 时间倍率显示：滑块 / 外部设置都走这里，保持唯一真值 */
+  setTimeScale(value) {
+    const v = Number(value);
+    if (this.timeVal) this.timeVal.textContent = `${v.toFixed(2)}×`;
+    if (this.timeRange && Number(this.timeRange.value) !== v) this.timeRange.value = String(v);
+  }
+
   /** 手机力感评级：C/B/A/S/SS/SSS + 本击笔刷/深度倍率 */
   setGrade(grade, force, depth) {
     if (!this.gradeEl) return;
@@ -85,9 +129,91 @@ export class Hud {
     }, 1250);
   }
 
+  /**
+   * 手机摇动蓄力：右上角实时显示“蓄力 42% · A”，
+   * 摇到 SSS 的时候玩家能看见档位在往上爬，而不是只有手感。
+   */
+  setCharge(progress, grade) {
+    if (!this.gradeEl) return;
+    const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
+    this.gradeEl.textContent = `蓄力 ${pct}%  |  ${grade.id} · ${grade.name}`;
+    this.gradeEl.style.color = grade.color;
+    this.gradeEl.style.opacity = '1';
+    this.gradeEl.style.transform = 'translateY(0)';
+    window.clearTimeout(this.gradeTimer);
+    this.gradeTimer = 0;
+    this._charging = true;
+  }
+
+  /** 松手 / 蓄力超时：收起蓄力读数（真正的命中评级会马上接上） */
+  clearCharge() {
+    if (!this._charging || !this.gradeEl) return;
+    this._charging = false;
+    this.gradeEl.style.opacity = '0';
+    this.gradeEl.style.transform = 'translateY(-6px)';
+  }
+
   setEco(value) {
     this.ecoBar.style.width = `${Math.round(value)}%`;
     this.ecoVal.textContent = String(Math.round(value));
+  }
+
+  /**
+   * 星球完整度 0..1（完好地表占比，原始星球 = 100）：
+   * 环形进度 + 状态标签；低于 80% 亮出“树停了”警告，一次掉 3 点以上面板红闪。
+   */
+  setIntegrity(ratio) {
+    const r = Number.isFinite(ratio) ? Math.max(0, Math.min(1, ratio)) : 1;
+    // 向下取整：79.6% 显示 79，不会出现“显示 80 却提示树停了”的自相矛盾
+    const pct = Math.floor(r * 100 + 1e-6);
+    const prev = this.integrity;
+    this.integrity = r;
+
+    if (this.irVal) this.irVal.textContent = String(pct);
+    if (this.irBar) this.irBar.style.strokeDashoffset = String(this.ringLen * (1 - r));
+
+    // 状态按真实比例判（阈值 80 与长树门槛共用同一个常量）
+    const state =
+      r >= 0.995
+        ? 'pristine'
+        : r >= ECO_TREE_INTEGRITY
+          ? 'fine'
+          : r >= 0.6
+            ? 'worn'
+            : r >= 0.35
+              ? 'hurt'
+              : 'broken';
+    if (this.irPanel && this.irPanel.dataset.state !== state) this.irPanel.dataset.state = state;
+    if (this.irState) this.irState.textContent = INTEGRITY_LABEL[state];
+    if (this.irWarn) this.irWarn.classList.toggle('on', r < ECO_TREE_INTEGRITY);
+
+    // 骤降（一次 ≥3 点）：边框红闪一下，砸完就知道地表被削掉了
+    if (this.irPanel && prev - r > 0.03) {
+      this.irPanel.classList.remove('is-drop');
+      void this.irPanel.offsetWidth; // 强制重排，连续两次砸也能各自触发动画
+      this.irPanel.classList.add('is-drop');
+      window.clearTimeout(this.dropTimer);
+      this.dropTimer = window.setTimeout(() => this.irPanel.classList.remove('is-drop'), 680);
+    }
+  }
+
+  /** 星球上长出来的东西：树 / 小屋 / 田 / 牲口数量（变化时数字短暂高亮） */
+  setPlanetStats({ trees = 0, houses = 0, farms = 0, animals = 0 } = {}) {
+    this._setStat('tree', trees);
+    this._setStat('house', houses);
+    this._setStat('farm', farms);
+    this._setStat('animal', animals);
+  }
+
+  _setStat(key, value) {
+    const el = this.statEls[key];
+    if (!el) return;
+    const text = String(value);
+    if (el.textContent === text) return;
+    el.textContent = text;
+    el.classList.add('bump');
+    window.clearTimeout(el._bumpTimer);
+    el._bumpTimer = window.setTimeout(() => el.classList.remove('bump'), 440);
   }
 
   setClay(value) {

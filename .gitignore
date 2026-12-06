@@ -19,5 +19,8 @@ server-restart.err
 server-restart.log
 tmp_config.txt
 
+# 测试截图产物
+tests/out/
+
 # Trae 本地分享包
 .trae-html-share-packages/

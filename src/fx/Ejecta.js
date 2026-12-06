@@ -72,6 +72,10 @@ export class Ejecta {
     this.R = PLANET_RADIUS;
     this.velScale = PLANET_RADIUS / SLOW_FACTOR; // 速度：R/s → 世界单位/s
     this.gravity = (EJECTA.gravity * PLANET_RADIUS) / (SLOW_FACTOR * SLOW_FACTOR);
+    // 平方反比引力的 μ = g·R²（世界单位³/s²）。
+    // 只有这样 a = μ/r² 下的环绕轨迹才是真正的椭圆（开普勒轨道）；
+    // 之前用的 g·r/ρ 是「常重力」近似，再怎么样都只能绕成匀速圆。
+    this.mu = this.gravity * PLANET_RADIUS * PLANET_RADIUS;
     this.drag = EJECTA.drag / SLOW_FACTOR;
 
     this.root = new THREE.Group();
@@ -80,11 +84,14 @@ export class Ejecta {
 
     // 临时对象（避免每帧分配）
     this._v = new THREE.Vector3();
+    this._center = new THREE.Vector3(); // 独立保存炸点方向：_makeRoom 回收时会覆写 _v
     this._dir = new THREE.Vector3();
     this._out = new THREE.Vector3();
     this._lat = new THREE.Vector3();
     this._t1 = new THREE.Vector3();
     this._t2 = new THREE.Vector3();
+    this._ringRad = new THREE.Vector3(); // 圆环水平径向（投影到赤道面）
+    this._ringTan = new THREE.Vector3(); // 圆环水平切向
     this._q = new THREE.Quaternion();
     this._e = new THREE.Euler();
     this._m = new THREE.Matrix4();
@@ -92,27 +99,36 @@ export class Ejecta {
     this._zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
     // 共用的碎石几何：飞行实例和落地后的 Fragments 实体沿用同一形状/颜色
-    this.geometry = makeChunkGeometry(7);
+    // 碎石形状：多套变体（每套顶点扰动不同），避免所有块看起来是同一块被反复拉伸。
+    // InstancedMesh 只能挂一个 geometry，所以每种变体各一个实例网格，共用材质与调色板。
+    this.geomVariants = Math.max(1, EJECTA.geomVariants | 0);
+    this.perVariant = Math.ceil(EJECTA.poolMax / this.geomVariants);
+    this.chunkMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff, roughness: 0.94, metalness: 0, flatShading: true,
+    });
+    // 落地转持久实体时用带颜色的材质（飞行段靠 instanceColor 上色）
     this.materials = CHUNK_COLORS.map(
       (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.94, metalness: 0, flatShading: true }),
     );
-
-    // 飞行碎石（InstancedMesh，落地即转持久实体并腾出实例位）
-    this.chunkMesh = new THREE.InstancedMesh(
-      this.geometry,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0, flatShading: true }),
-      EJECTA.poolMax,
-    );
-    this.chunkMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.chunkMesh.frustumCulled = false;
-    this.chunkMesh.name = 'ejecta-chunks';
-    this.root.add(this.chunkMesh);
+    this.variants = [];
+    for (let v = 0; v < this.geomVariants; v += 1) {
+      const geo = makeChunkGeometry(7 + v * 37);
+      const mesh = new THREE.InstancedMesh(geo, this.chunkMaterial, this.perVariant);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.name = `ejecta-chunks-${v}`;
+      this.root.add(mesh);
+      this.variants.push({ geo, mesh });
+    }
+    // 兼容旧引用（stats/debug 只读 isInstancedMesh）
+    this.chunkMesh = this.variants[0].mesh;
 
     const color = new THREE.Color(0xb98a63);
     this.chunks = [];
-    for (let i = 0; i < EJECTA.poolMax; i += 1) {
-      this.chunkMesh.setMatrixAt(i, this._zero);
-      this.chunkMesh.setColorAt(i, color);
+    const total = this.perVariant * this.geomVariants;
+    for (let i = 0; i < total; i += 1) {
+      this._setChunkMatrix(i, this._zero);
+      this._setChunkColor(i, color);
       this.chunks.push({
         active: false,
         pos: new THREE.Vector3(),
@@ -130,12 +146,15 @@ export class Ejecta {
         orbitHold: EJECTA.orbitDecayStart,
         reorbits: 0,
         orbitDir: null,
-        orbitSign: 1, // 赤道环绕行方向：同一爆发内的环绕块共用一个方向
+        orbitSign: 1, // 全局统一绕行方向
+        orbitY: 0, // 所属环层高度（同层共面，形成平行赤道的多层轨道）
+        orbitK: 1, // 该块的椭圆偏心率倍数：切向初速 = 圆速度 × k
+        orbitLocked: false, // 入轨过渡是否已完成（完成后纯引力飞椭圆）
+        crustId: null, // 来自哪一块地表石头；同一身份贯穿飞行与落地
         burst: null,
       });
     }
-    this.chunkMesh.instanceMatrix.needsUpdate = true;
-    if (this.chunkMesh.instanceColor) this.chunkMesh.instanceColor.needsUpdate = true;
+    this._flushChunks();
 
     this._chunkCursor = 0;
     this.bursts = [];
@@ -145,9 +164,39 @@ export class Ejecta {
     this.overflow = 0;
     this.landCooldown = 0; // 落地节流：相邻两块最小间隔
     this.updateMs = 0;
+    this.damage = 0; // 当前星球缺失土方（R³），由 planet.damageVolume() 低频刷新
+    this.damageRatio = 0; // 0..1，越空越多的碎石留在天上环绕
+    this._damageTick = 0;
+
+    // 地表碎石壳层：与飞行块共用同一套几何/颜色，被征用的石头直接飞出去。
+    if (fragments && typeof fragments.initCrust === 'function') {
+      fragments.initCrust(this, planet);
+    }
 
     if (bus) {
       this._unsub = bus.on('impact', (e) => this._onImpact(e));
+    }
+  }
+
+  /* ---------------- 实例网格分组（多变体） ---------------- */
+
+  _variantOf(i) {
+    return this.variants[(i / this.perVariant) | 0] || this.variants[0];
+  }
+
+  _setChunkMatrix(i, m) {
+    this._variantOf(i).mesh.setMatrixAt(i % this.perVariant, m);
+  }
+
+  _setChunkColor(i, color) {
+    this._variantOf(i).mesh.setColorAt(i % this.perVariant, color);
+  }
+
+  _flushChunks() {
+    for (let v = 0; v < this.variants.length; v += 1) {
+      const mesh = this.variants[v].mesh;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
   }
 
@@ -170,13 +219,25 @@ export class Ejecta {
     return m;
   }
 
+  /* ---------------- 破坏度 ---------------- */
+
+  /** 星球越空 → damageRatio 越高 → 环绕比例、绕行时长、落地节流同步收紧。 */
+  _refreshDamage() {
+    if (!this.planet || typeof this.planet.damageVolume !== 'function') return;
+    this.damage = this.planet.damageVolume();
+    this.damageRatio = clamp(this.damage / EJECTA.damageFull, 0, 1);
+  }
+
   /* ---------------- 爆发 ---------------- */
 
   _onImpact(e = {}) {
     const plan = e.plan;
     if (!plan || !plan.count || !plan.chunks || !this.planet || !e.dir) return;
     const p = clamp(e.power ?? plan.power ?? 1, 0.4, 1);
-    const center = this._v.copy(e.dir).normalize();
+    const center = this._center.copy(e.dir).normalize();
+
+    // 破坏度即时刷新（本次 deform 已完成，高度场就是最新的）
+    this._refreshDamage();
 
     // 坑缘角半径：优先用本次 cast 的命中角度，退化为技能公式
     let cap;
@@ -220,51 +281,100 @@ export class Ejecta {
     if (t1.lengthSq() < 1e-8) t1.set(1, 0, 0).cross(center);
     t1.normalize();
     const t2 = this._t2.crossVectors(center, t1).normalize();
-    // 炸点所在经度：环绕块以它为基准进入赤道环，所以环带仍与爆炸位置有关联。
-    const equatorAz = Math.atan2(center.z, center.x);
+    // 破坏度 → 环绕比例：星球越空，越多碎石改走环绕（而不是抛物落地）。
+    const orbitFrac = clamp(EJECTA.orbitFrac + this.damageRatio * EJECTA.orbitDamageGain, 0, 1);
+    // 破坏度 → 绕行时长：越空绕得越久。
+    const holdGain = 1 + this.damageRatio * EJECTA.damageHoldGain;
+
+    // 先腾实例位：池里全是在飞碎石时（连续爆炸），把最老的一批放回地表，
+    // 保证这次爆发一定能喷出完整的一批，而不是"炸了却什么都没有"。
+    this._makeRoom(plan.chunks.length);
+
+    // 从命中处的真实地表征用石头：飞出去的就是刚才躺在坑边的那一块，
+    // 几何、颜色、尺寸、初始朝向都取自它，不再凭空造一批飞行实例。
+    const want = Math.min(plan.chunks.length, this.freeSlots());
+    const crusts = this.fragments && typeof this.fragments.takeCrust === 'function'
+      ? this.fragments.takeCrust(center, want, this.planet)
+      : [];
 
     for (let i = 0; i < plan.chunks.length; i += 1) {
       if (this.freeSlots() <= 0) break; // 池满：宁可少放，也不覆盖仍在飞的碎石
       const c = plan.chunks[i];
+      const crust = crusts[i] || null;
       const slot = this._claimChunk();
       const chunk = this.chunks[slot];
+      chunk.crustId = crust ? crust.id : null; // 身份随石头贯穿地表→飞行→落地
 
-      const sx = c.size * this.R * (0.82 + this.rng() * 0.5);
-      const sy = c.size * this.R * (0.62 + this.rng() * 0.5);
-      const sz = c.size * this.R * (0.82 + this.rng() * 0.5);
+      // 优先沿用被征用石块的外形；没有地表层时才退回按坑体积反推的尺寸。
+      const sx = crust ? crust.sx : c.size * this.R * (0.82 + this.rng() * 0.5);
+      const sy = crust ? crust.sy : c.size * this.R * (0.62 + this.rng() * 0.5);
+      const sz = crust ? crust.sz : c.size * this.R * (0.82 + this.rng() * 0.5);
 
       chunk.active = true;
-      chunk.orbit = !!c.orbit;
-      chunk.orbitHold = c.orbitHold ?? EJECTA.orbitDecayStart;
+      // 原计划没选中环绕的块，按当前破坏度追加：星球被挖得越空，天上碎块越多。
+      // plan 已按基础 orbitFrac 选过一次，这里只对落选的块按增量比例翻转。
+      const extraFrac = clamp(
+        (orbitFrac - EJECTA.orbitFrac) / Math.max(1e-6, 1 - EJECTA.orbitFrac), 0, 1,
+      );
+      chunk.orbit = !!c.orbit || (!c.orbit && this.rng() < extraFrac);
+      chunk.orbitHold = (c.orbitHold ?? EJECTA.orbitDecayStart) * holdGain;
       chunk.reorbits = 0;
       chunk.orbitDir = null;
       chunk.orbitSign = c.orbitSign ?? 1;
+      chunk.orbitY = (c.orbitY ?? 0) * this.R;
+      chunk.orbitLane = c.orbitLane ?? EJECTA.orbitLift;
 
       if (chunk.orbit) {
-        // 赤道环：位置与切向速度都落在局部赤道面（y=0）。重力指向球心，
-        // 轨道会自然保持在这一平面内 —— 所有环绕块共用一条赤道，而不是各自随机大圆。
-        const az = equatorAz + (c.orbitAzOffset ?? 0);
-        const radial = this._dir.set(Math.cos(az), 0, Math.sin(az)).normalize();
-        const lane = c.orbitLane ?? EJECTA.orbitLift;
-        const lift = this.planet.surfaceRadius(radial) + sy * 0.5 + lane * this.R;
-        chunk.pos.copy(radial).multiplyScalar(lift);
-        const sign = chunk.orbitSign;
-        const tangent = this._out.set(-Math.sin(az) * sign, 0, Math.cos(az) * sign);
-        // 圆轨道速度 v = √(g·r)：与半径匹配，不会一出生就贴地或甩出去。
-        const vCirc = Math.sqrt(Math.max(0, this.gravity * lift));
-        chunk.vel.copy(tangent).multiplyScalar(vCirc * (0.98 + this.rng() * 0.04));
-        chunk.orbitDir = tangent.clone();
-      } else {
-        // 少数非环绕块：仍从坑缘沿随机 flightAz 抛出，抛物落地。
+        // 出生点 = 被征用地表石头的真实位置；没有地表层时才退回坑缘采样。
+        // 因此从画面上看是「坑边那些石头被炸起来了」，而不是凭空冒出飞行实例。
         const ring = cap * c.rimFrac;
         const sinR = Math.sin(ring);
         const cosR = Math.cos(ring);
-        const dirR = this._dir
-          .copy(center)
-          .multiplyScalar(cosR)
-          .addScaledVector(t1, sinR * Math.cos(c.azimuth))
-          .addScaledVector(t2, sinR * Math.sin(c.azimuth))
-          .normalize();
+        const dirR = crust
+          ? this._dir.copy(crust.dir)
+          : this._dir
+            .copy(center)
+            .multiplyScalar(cosR)
+            .addScaledVector(t1, sinR * Math.cos(c.azimuth))
+            .addScaledVector(t2, sinR * Math.sin(c.azimuth))
+            .normalize();
+        const ground = this.planet.surfaceRadius(dirR);
+
+        // 初速 = 统一绕行切向（角动量恒指 +Y）+ 一点径向外抛。
+        // 切向速度取「圆速度 ×(1 + 0..orbitEccMax)」：出生点即近地点，
+        // 速度超出越多偏心率越大 → 远地点越高、飞行段越慢，形成真正的椭圆。
+        const az0 = Math.atan2(dirR.z, dirR.x);
+        const sign = chunk.orbitSign;
+        const tangent = this._out.set(-Math.sin(az0) * sign, 0, Math.cos(az0) * sign);
+        // 略微抬离地表，避免第一帧就判定落地；依然是同一块石头原位起飞。
+        chunk.pos.copy(dirR).multiplyScalar(ground + sy * 0.5 + this.R * (crust ? 0.008 : 0.04));
+        const rho0 = Math.max(chunk.pos.length(), 1e-6);
+        const vCirc = Math.sqrt(Math.max(0, this.mu / rho0));
+        // k 落在 1.04~1.15：偏心率 e=k²−1 约 0.08~0.32，远地点最高约 1.9 倍轨道半径，
+        // 椭圆肉眼可见，又不会飞太远。
+        const k = 1 + (0.3 + this.rng() * 0.7) * EJECTA.orbitEccMax;
+        chunk.orbitK = k;
+        chunk.orbitLocked = false;
+        chunk.vel
+          .copy(tangent)
+          .multiplyScalar(vCirc * k)
+          // 真实的"被炸飞"：先沿坑缘法线冲出去一段，再由引力把它弯成椭圆，
+          // 不再是贴地出生后被弹簧一把拽到太空（那样看起来像凭空生成）。
+          .addScaledVector(dirR, vCirc * (0.28 + this.rng() * 0.24));
+        chunk.orbitDir = tangent.clone();
+      } else {
+        // 少数非环绕块：同样从被征用的地表位置沿随机 flightAz 抛出，抛物落地。
+        const ring = cap * c.rimFrac;
+        const sinR = Math.sin(ring);
+        const cosR = Math.cos(ring);
+        const dirR = crust
+          ? this._dir.copy(crust.dir)
+          : this._dir
+            .copy(center)
+            .multiplyScalar(cosR)
+            .addScaledVector(t1, sinR * Math.cos(c.azimuth))
+            .addScaledVector(t2, sinR * Math.sin(c.azimuth))
+            .normalize();
         const out = this._out
           .copy(t1)
           .multiplyScalar(Math.cos(c.flightAz ?? c.azimuth))
@@ -279,7 +389,8 @@ export class Ejecta {
           .addScaledVector(out, c.vTan * this.velScale)
           .addScaledVector(lat, c.lateral * this.velScale);
       }
-      chunk.rot.set(this.rng() * TAU, this.rng() * TAU, this.rng() * TAU);
+      // 保留地表石头被炸起来时的朝向，飞行自转从它开始（同一块石头的连续运动）
+      chunk.rot.set(this.rng() * TAU, crust ? crust.yaw : this.rng() * TAU, this.rng() * TAU);
       chunk.rate.set(
         (this.rng() - 0.5) * 2 * c.spin,
         (this.rng() - 0.5) * 2 * c.spin,
@@ -290,15 +401,15 @@ export class Ejecta {
       chunk.sz = sz;
       chunk.size = c.size; // R
       chunk.mass = c.mass ?? 0; // 粘土单位：决定弹道（轻高远/重低近）、落地下沉与搬运负载
-      chunk.colorIdx = c.colorIdx;
+      chunk.colorIdx = crust ? crust.colorIdx : c.colorIdx;
       chunk.age = 0;
       chunk.burst = burst;
 
-      this.chunkMesh.setColorAt(slot, new THREE.Color(CHUNK_COLORS[c.colorIdx]));
+      this._setChunkColor(slot, new THREE.Color(CHUNK_COLORS[chunk.colorIdx]));
       burst.count += 1;
       burst.massSpawned += chunk.mass;
     }
-    if (this.chunkMesh.instanceColor) this.chunkMesh.instanceColor.needsUpdate = true;
+    this._flushChunks();
     this._writeChunkMatrices();
 
     this.lastBurst = burst;
@@ -307,16 +418,52 @@ export class Ejecta {
   }
 
   _claimChunk() {
-    for (let n = 0; n < EJECTA.poolMax; n += 1) {
-      const i = (this._chunkCursor + n) % EJECTA.poolMax;
+    const total = this.chunks.length;
+    for (let n = 0; n < total; n += 1) {
+      const i = (this._chunkCursor + n) % total;
       if (!this.chunks[i].active) {
-        this._chunkCursor = (i + 1) % EJECTA.poolMax;
+        this._chunkCursor = (i + 1) % total;
         return i;
       }
     }
     const i = this._chunkCursor;
-    this._chunkCursor = (i + 1) % EJECTA.poolMax;
+    this._chunkCursor = (i + 1) % total;
     return i;
+  }
+
+  /**
+   * 腾实例位：新爆发前若剩余槽位不足，把"最该落地"的在飞碎石提前放回地表。
+   * 之前池满时直接 break，新爆炸连一块都喷不出来（表现为碎石凭空消失）。
+   * 回收顺序：已过保持时间 → 年龄最大 → 飞得最远，保证回收的是观众早看腻的那批。
+   * @returns {number} 实际回收数量
+   */
+  _makeRoom(need) {
+    const free = this.freeSlots();
+    if (free >= need) return 0;
+    const debt = Math.min(need - free, this.chunks.length);
+
+    const list = [];
+    for (let i = 0; i < this.chunks.length; i += 1) {
+      const c = this.chunks[i];
+      if (c.active) list.push({ i, c });
+    }
+    list.sort((a, b) => {
+      const aPast = a.c.age >= (a.c.orbitHold ?? EJECTA.orbitDecayStart) ? 1 : 0;
+      const bPast = b.c.age >= (b.c.orbitHold ?? EJECTA.orbitDecayStart) ? 1 : 0;
+      if (aPast !== bPast) return bPast - aPast;
+      if (b.c.age !== a.c.age) return b.c.age - a.c.age;
+      return b.c.pos.lengthSq() - a.c.pos.lengthSq();
+    });
+
+    let n = 0;
+    for (const { i, c } of list) {
+      if (n >= debt) break;
+      const r = c.pos.length() || 1;
+      const dir = this._dir.copy(c.pos).multiplyScalar(1 / r);
+      this._land(i, c, dir, true); // 静默回收：不触发落地震屏
+      n += 1;
+    }
+    return n;
   }
 
   /* ---------------- 每帧（只积分飞行段） ---------------- */
@@ -330,14 +477,30 @@ export class Ejecta {
       return;
     }
 
+    // 维持地表碎石密度：被炸走的石头变成飞行/落地实体，地表由后台实例位慢慢补齐。
+    if (this.fragments && typeof this.fragments.updateCrust === 'function') {
+      this.fragments.updateCrust(dt, this.planet);
+    }
+
     const g = this.gravity;
     const dragBase = this.drag;
     this.landCooldown = Math.max(0, this.landCooldown - dt);
     // 地上待搬碎片数：达到上限就暂时不放行落地，让天上的碎石继续绕行。
+    // 破坏度低频刷新：星球被挖空后，地上的碎石会被小人搬走补坑，
+    // damageVolume 随之下降，环绕块才逐步放行落地。
+    this._damageTick = Math.max(0, this._damageTick - dt);
+    if (this._damageTick <= 0) {
+      this._damageTick = 0.4;
+      this._refreshDamage();
+    }
     const queued = this.fragments && typeof this.fragments.claimable === 'function'
       ? this.fragments.claimable().length
       : 0;
-    const gateOpen = queued < EJECTA.landQueueMax;
+    // 星球越空，地上允许待搬的越少 → 更多碎石留在天上环绕，而不是排队落地。
+    const queueMax = Math.max(2, Math.round(
+      EJECTA.landQueueMax * (1 - this.damageRatio * EJECTA.damageQueueCut),
+    ));
+    const gateOpen = queued < queueMax;
     let dirty = false;
 
     for (let i = 0; i < this.chunks.length; i += 1) {
@@ -354,7 +517,67 @@ export class Ejecta {
       const extra = c.orbit && c.age > decayStart
         ? Math.min(EJECTA.orbitDecayRate, (c.age - decayStart) * EJECTA.orbitDecayRate * 0.6)
         : 0;
-      c.vel.addScaledVector(dir, -g * dt);
+      if (c.orbit) {
+        // 真实二体运动：只受平方反比引力，轨道自然是椭圆 —— 近地点快、远地点慢，
+        // 高度也在变（开普勒第二定律）。垂直方向不再用弹簧硬锁，否则会持续
+        // 给系统注入/抽走能量，轨道被拉大后飞出镜头。
+        const rH = Math.hypot(c.pos.x, c.pos.z);
+        if (rH > 1e-6) {
+          const nx = c.pos.x / rH;
+          const nz = c.pos.z / rH;
+          const rho = Math.max(Math.hypot(rH, c.pos.y), 1e-6);
+          const inv3 = 1 / (rho * rho * rho);
+          // 平方反比引力 a = μ/ρ²，水平/垂直分量各取投影。
+          const gH = this.mu * rH * inv3;
+          c.vel.x -= gH * nx * dt;
+          c.vel.z -= gH * nz * dt;
+          c.vel.y -= this.mu * c.pos.y * inv3 * dt;
+
+          // 远轨软边界：兜底把任何超出可视范围的碎块拉回星球附近。
+          const rNow = c.pos.length();
+          const rSoft = EJECTA.maxOrbitR * PLANET_RADIUS;
+          if (rNow > rSoft) {
+            const pull = EJECTA.orbitBoundK * (rNow - rSoft) / rSoft;
+            c.vel.addScaledVector(dir, -pull * dt);
+          }
+
+          if (c.age < EJECTA.orbitSettleTime) {
+            // 入轨过渡：从坑缘拉到本块所属环层（含高度层），并同步把切向速度
+            // 提到目标轨道的圆速度 × k，否则半径抬高了速度没跟上，一入轨就坠。
+            this._ringRad.set(nx, 0, nz);
+            const lane = c.orbitLane ?? EJECTA.orbitLift;
+            const rhoTarget = this.planet.surfaceRadius(this._ringRad) + c.sy * 0.45 + lane * this.R;
+            const targetR = Math.sqrt(Math.max(1e-4, rhoTarget * rhoTarget - c.orbitY * c.orbitY));
+            const vr = c.vel.x * nx + c.vel.z * nz;
+            const aR = (targetR - rH) * EJECTA.terrainFollowK - vr * EJECTA.terrainFollowDamp;
+            c.vel.x += aR * nx * dt;
+            c.vel.z += aR * nz * dt;
+            // 高度层：只在过渡期把 y 收进本层，之后交给引力自由振荡。
+            const ay = (c.orbitY - c.pos.y) * EJECTA.ringPlaneK - c.vel.y * EJECTA.ringPlaneDamp;
+            c.vel.y += ay * dt;
+            const tx = -nz * (c.orbitSign || 1);
+            const tz = nx * (c.orbitSign || 1);
+            const vt = c.vel.x * tx + c.vel.z * tz;
+            const wantVt = Math.sqrt(Math.max(0, this.mu / Math.max(targetR, 1e-6))) * (c.orbitK || 1);
+            const dVt = clamp((wantVt - vt) * EJECTA.terrainTangentK * dt, -wantVt * 0.15, wantVt * 0.15);
+            c.vel.x += tx * dVt;
+            c.vel.z += tz * dVt;
+          } else if (!c.orbitLocked) {
+            // 过渡结束：一次性精确定轨。切向速度按「斜距」取圆速度 ×k（此前用水平
+            // 半径，斜距更大，速度相对偏高 → 偏心率被放大，轨道越飞越远），
+            // 径向/垂直速度清零，于是 e 严格等于 k²−1，近地点就在当前位置。
+            c.orbitLocked = true;
+            const tx = -nz * (c.orbitSign || 1);
+            const tz = nx * (c.orbitSign || 1);
+            const vt = Math.sqrt(Math.max(0, this.mu / rho)) * (c.orbitK || 1);
+            c.vel.x = tx * vt;
+            c.vel.z = tz * vt;
+            c.vel.y = 0;
+          }
+        }
+      } else {
+        c.vel.addScaledVector(dir, -g * dt);
+      }
       c.vel.multiplyScalar(Math.exp(-(dragBase + extra) * dt));
       c.pos.addScaledVector(c.vel, dt);
 
@@ -370,7 +593,10 @@ export class Ejecta {
         // 门控：绕够时间 + 地上不排队 + 节流冷却 → 落地。
         // 硬上限（默认）强制落地，避免碎石永远挂在天上反复绕。
         // 回轨过多说明轨道退化（切向丢失），强制落地避免永久擦地循环。
-        const pastCap = c.age >= EJECTA.hardCap || (c.reorbits || 0) >= 3;
+        // 绕行时长 + 衰减窗口走完就强制落地：不再拖到 hardCap，否则天上长期
+        // 堆满实例，池一满新爆发就喷不出碎石（表现为"再炸没石子"）。
+        const capAge = Math.min(EJECTA.hardCap, decayStart + EJECTA.orbitDecaySpan + 2);
+        const pastCap = c.age >= capAge || (c.reorbits || 0) >= 3;
         // 无论是否到硬上限，都要遵守落地节流冷却，避免同一帧集体落地造成排队。
         const blocked = c.orbit && (this.landCooldown > 0
           || (!pastCap && (c.age < c.orbitHold || !gateOpen)));
@@ -387,33 +613,35 @@ export class Ejecta {
       this._q.setFromEuler(c.rot);
       this._s.set(c.sx, c.sy, c.sz);
       this._m.compose(c.pos, this._q, this._s);
-      this.chunkMesh.setMatrixAt(i, this._m);
+      this._setChunkMatrix(i, this._m);
       dirty = true;
     }
-    if (dirty) this.chunkMesh.instanceMatrix.needsUpdate = true;
+    if (dirty) this._flushChunks();
 
     const ms = performance.now() - t0;
     this.updateMs = this.updateMs * 0.92 + ms * 0.08;
   }
 
   /**
-   * 擦地但未获放行：抬回高空、重新切入赤道轨道。
-   * 环绕块沿星球赤道面按原绕行方向回轨；非环绕块沿用惯性切向。
+   * 擦地但未获放行：抬回高空、重新切入自己的平行圆环。
+   * 环绕块保持环层高度与绕行方向回轨；非环绕块沿用惯性切向。
    */
   _reorbit(c, dir, floor) {
     c.reorbits = (c.reorbits || 0) + 1;
     if (c.orbit) {
-      // 赤道块回轨必须回到同一条赤道面：用当前经度重建径向/切向，
-      // 沿用本块入轨时的绕行方向，避免切向投影退化后乱飞。
-      const az = Math.atan2(c.pos.z, c.pos.x);
-      const radial = this._lat.set(Math.cos(az), 0, Math.sin(az)).normalize();
-      const lift = this.planet.surfaceRadius(radial) + c.sy * 0.45 + EJECTA.reorbitLift * this.R;
+      // 回轨：保持绕行方向与当前经度，只补切向速度 + 一点径向抬升让它重新浮起；
+      // 不重置位置、也不硬摆到赤道高度，避免看起来像"瞬移"。
+      const rH = Math.hypot(c.pos.x, c.pos.z);
+      const nx = rH > 1e-6 ? c.pos.x / rH : 1;
+      const nz = rH > 1e-6 ? c.pos.z / rH : 0;
+      // 擦地回轨：速度按 μ/ρ 的圆速度给，再叠一点径向抬升，重新张开椭圆。
+      const vCirc = Math.sqrt(Math.max(0, this.mu / Math.max(rH, 1e-6)));
       const sign = c.orbitSign || 1;
-      const tangent = this._v.set(-Math.sin(az) * sign, 0, Math.cos(az) * sign);
-      c.pos.copy(radial).multiplyScalar(lift);
-      const vCirc = Math.sqrt(Math.max(0, this.gravity * lift));
+      const radial = this._ringRad.set(nx, 0, nz);
+      const tangent = this._ringTan.set(-nz * sign, 0, nx * sign);
       c.vel.copy(tangent).multiplyScalar(vCirc * EJECTA.reorbitSpeed * (0.98 + this.rng() * 0.04))
-        .addScaledVector(radial, vCirc * 0.1); // 轻微径向抬升，张开新轨道
+        .addScaledVector(radial, vCirc * 0.28); // 径向抬升：把近地点抬离地表，避免每圈都擦地
+      c.vel.y = Math.max(c.vel.y, vCirc * 0.05); // 轻微上抬，交给环层弹簧收敛
       c.orbitDir = tangent.clone();
       return;
     }
@@ -446,13 +674,13 @@ export class Ejecta {
    * 落地：交给 Fragments 变成贴地持久实体（可拾取搬运）。
    * 实体池满时保留在本层（静止实例），不消失、不覆盖别的碎石。
    */
-  _land(index, c, dir) {
+  _land(index, c, dir, silent = false) {
     c.active = false;
     if (c.burst) c.burst.landed += 1;
 
     // 碎石真的砸回地表：接进统一 surfaceImpact 管线（星球 Q 弹 + 轻震 + 接地特效）。
     // Game 侧按 fragmentCooldown 节流，几十块碎石同时落地不会把屏幕震散。
-    if (this.bus) {
+    if (this.bus && !silent) {
       this.bus.emit('surfaceImpact', {
         dir: dir.clone(),
         power: clamp(0.3 + (c.mass ?? 0) * 5, 0.3, 0.7),
@@ -462,18 +690,20 @@ export class Ejecta {
 
     let item = null;
     if (this.fragments) {
+      // 沿用飞行时的形状变体与缩放：落地后是同一块石头，而不是"换了个模型"。
+      const variant = this._variantOf(index);
       item = this.fragments.placeAt(
         dir,
         c.sy,
-        this.geometry,
+        variant.geo,
         this.materials[c.colorIdx],
         this.planet,
         { x: c.sx, y: c.sy, z: c.sz },
-        { mass: c.mass },
+        { mass: c.mass, yaw: c.rot.y + c.rot.x * 0.5, crustId: c.crustId },
       );
     }
     if (item) {
-      this.chunkMesh.setMatrixAt(index, this._zero);
+      this._setChunkMatrix(index, this._zero);
       this.converted += 1;
       this.massConverted += c.mass ?? 0;
       if (c.burst) {
@@ -489,7 +719,7 @@ export class Ejecta {
     this._s.set(c.sx, c.sy, c.sz);
     this._v.copy(dir).multiplyScalar(this.planet.surfaceRadius(dir) + c.sy * 0.45);
     this._m.compose(this._v, this._q, this._s);
-    this.chunkMesh.setMatrixAt(index, this._m);
+    this._setChunkMatrix(index, this._m);
     this.overflow += 1;
   }
 
@@ -500,9 +730,9 @@ export class Ejecta {
       this._q.setFromEuler(c.rot);
       this._s.set(c.sx, c.sy, c.sz);
       this._m.compose(c.pos, this._q, this._s);
-      this.chunkMesh.setMatrixAt(i, this._m);
+      this._setChunkMatrix(i, this._m);
     }
-    this.chunkMesh.instanceMatrix.needsUpdate = true;
+    this._flushChunks();
   }
 
   /* ---------------- 清理 / 诊断 ---------------- */
@@ -510,17 +740,20 @@ export class Ejecta {
   clear() {
     for (let i = 0; i < this.chunks.length; i += 1) {
       this.chunks[i].active = false;
-      this.chunkMesh.setMatrixAt(i, this._zero);
+      this._setChunkMatrix(i, this._zero);
     }
-    this.chunkMesh.instanceMatrix.needsUpdate = true;
+    this._flushChunks();
     this.bursts.length = 0;
     this.lastBurst = null;
     this._chunkCursor = 0;
     this.converted = 0;
     this.massConverted = 0;
-    this.overflow = 0;
-    this.landCooldown = 0;
-  }
+      this.overflow = 0;
+      this.landCooldown = 0;
+      this.damage = 0;
+      this.damageRatio = 0;
+      this._damageTick = 0;
+    }
 
   stats() {
     return {
@@ -530,8 +763,12 @@ export class Ejecta {
       converted: this.converted,
       massConverted: this.massConverted,
       overflow: this.overflow,
+      damage: this.damage,
+      damageRatio: this.damageRatio,
       updateMs: this.updateMs,
       pools: { chunks: EJECTA.poolMax },
+      crust: this.fragments && typeof this.fragments.crustStats === 'function'
+        ? this.fragments.crustStats() : null,
       instanced: this.chunkMesh.isInstancedMesh === true,
       velScale: this.velScale,
       gravity: this.gravity,

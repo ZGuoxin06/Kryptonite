@@ -3,9 +3,10 @@
  * cam-v3：围绕「真人一定能触发」重写判定，先灵敏度、后细腻度。
  *
  * 输入为 MediaPipe Hand Landmarker 的 21 个归一化手部 landmark（无 visibility 字段）。
- * 两招：
- *   ① 握拳保持 ~0.2s（自然握 0.5~1s 同样触发，且一次握拳只炸一次）→ boom
- *   ② 张掌或握拳朝镜头推近 → punch，推近速度 → power
+ * 三招：
+ *   ① 握拳朝屏幕推 → punch（导弹连击），推近速度 → power
+ *   ② 张掌朝屏幕推 → boom（如来神掌），推近速度 → power
+ *   ③ 竖起一根手指指向屏幕 → laser（一阳指），激光贯穿星球
  *
  * 关键设计（对应真机「识别到手但没反应」的排查结论）：
  *  - 手部尺寸用 21 点 2D 包围盒对角线（最稳）；z 仅作辅助证据。
@@ -23,29 +24,38 @@ export const HAND_DEFAULTS = {
   windowMs: 150,       // 速度 / 增长参考窗口
   minDt: 0.05,         // 参考窗最小时间跨度（秒）
 
-  // —— 推近 → punch（张掌或拳都可） ——
+  // —— 推近 → punch / boom（握拳=拳击，张掌=如来神掌） ——
   pushStart: 0.3,      // 推近指标起势阈值（相对速度 1/s）
   pushStrong: 0.95,    // 强推直接出手，不等收招
   pushDisarm: 0.16,    // 收招阈值
-  quietFrames: 3,      // 连续多少帧低于收招阈值算推拳结束
-  minPushMs: 70,
+  quietFrames: 2,      // 连续多少帧低于收招阈值算推拳结束（越小越跟手）
+  minPushMs: 60,
   maxPushMs: 600,
-  punchCooldownMs: 420,
-  punchSuppressMs: 550, // 出手后的不应期，防止一次推近连发
+  // 连续攻击：拳击 / 掌击都没有攻击间隔，这里只留最小防重（同一推力不重复触发）
+  punchCooldownMs: 70,
+  punchSuppressMs: 90, // 出手后的最小防抖，快速回拳会立刻接上下一发
   zWeight: 0.9,        // z 逼近在读近指标里的权重
   powerMin: 0.4,       // 力度映射：指标 0.4 → 最低力度
   powerMax: 2.2,       // 指标 2.2 → 满力度
   powerFloor: 0.35,
   powerEase: 0.75,
 
-  // —— 握拳 → boom ——
-  curlRatio: 1.6,      // 指尖到腕 < 指根到腕 × 该值 → 该指蜷曲（队友放宽到 1.6，保留）
+  // —— 握拳 / 张掌 ——
+  curlRatio: 1.6,      // 指尖到腕 < 指根到腕 × 该值 → 该指蜷曲
   fistFingers: 3,      // 至少 3 根手指蜷曲才算拳头
-  fistHoldMs: 180,     // 保持时长（规范 ~200ms）
-  fistStillSpeed: 2.0, // 手移动太快 = 在推拳，不累积爆炸蓄力
-  fistCooldownMs: 900, // 两次握拳爆炸最小间隔
-  fistReleaseMs: 150,  // 松手多久后允许下一次握拳
-  punchBoomGapMs: 500, // 推拳后至少隔多久才允许握拳爆炸（防顺势炸）
+  palmCurlMax: 1,      // 蜷曲 ≤ 1 根算张掌（掌击 → 爆炸）
+  fistHoldBoom: false, // 握拳不再炸：拳头只负责拳击
+  fistHoldMs: 180,
+  fistStillSpeed: 2.0,
+  fistCooldownMs: 0,
+  fistReleaseMs: 150,
+  punchBoomGapMs: 0,
+
+  // —— 一阳指 ——
+  pointRatio: 1.18,      // 指尖到腕 > 指根到腕 × 该值 → 该指伸直
+  oneFingerOthers: 3,    // 其余三指蜷曲才算“竖一根”
+  laserHoldMs: 150,      // 竖指保持这么久就发激光（不用非要推）
+  laserCooldownMs: 180,  // 两次一阳指最短间隔
 };
 
 const FINGERS = [
@@ -58,6 +68,14 @@ const PALM_POINTS = [0, 5, 9, 13, 17];
 const EDGE_MARGIN = 0.015;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+/** 指尖贴着画面边缘时先不发射，避免手刚伸进画面就误触激光 */
+function touchEdgePending(lms, opts) {
+  const box = handBox(lms);
+  if (!box) return true;
+  return box.minX < EDGE_MARGIN || box.maxX > 1 - EDGE_MARGIN
+    || box.minY < EDGE_MARGIN || box.maxY > 1 - EDGE_MARGIN;
+}
 
 /** 峰值推近指标 → 0.35–1 的力度（与手机端 power 语义一致） */
 export function powerFromSpeed(speed, opts = HAND_DEFAULTS) {
@@ -142,6 +160,38 @@ export function isFist(lms, opts = HAND_DEFAULTS) {
   return fistScore(lms, opts) >= opts.fistFingers;
 }
 
+/** 单指是否伸直（默认食指：5→8） */
+export function fingerExtended(lms, mcpIdx = 5, tipIdx = 8, opts = HAND_DEFAULTS) {
+  if (!lms || lms.length < 21) return false;
+  const wrist = lms[0];
+  const mcp = lms[mcpIdx];
+  const tip = lms[tipIdx];
+  if (!wrist || !mcp || !tip) return false;
+  const dmcp = Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y, (mcp.z || 0) - (wrist.z || 0));
+  const dtip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y, (tip.z || 0) - (wrist.z || 0));
+  return dmcp > 1e-5 && dtip > dmcp * opts.pointRatio;
+}
+
+/**
+ * 一阳指：食指伸直，其余三指蜷曲。拇指不参与判定（各人习惯差异太大）。
+ * 返回是否成立；伸错手指（只竖中指）不算，避免误触发。
+ */
+export function isOneFinger(lms, opts = HAND_DEFAULTS) {
+  if (!lms || lms.length < 21) return false;
+  const wrist = lms[0];
+  if (!fingerExtended(lms, 5, 8, opts)) return false;
+  let curled = 0;
+  for (const [mcpIdx, tipIdx] of [[9, 12], [13, 16], [17, 20]]) {
+    const mcp = lms[mcpIdx];
+    const tip = lms[tipIdx];
+    if (!mcp || !tip) continue;
+    const dmcp = Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y, (mcp.z || 0) - (wrist.z || 0));
+    const dtip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y, (tip.z || 0) - (wrist.z || 0));
+    if (dmcp > 1e-5 && dtip < dmcp * opts.curlRatio) curled += 1;
+  }
+  return curled >= opts.oneFingerOthers;
+}
+
 /** 旧版接口保留：速度向量 → 是否朝镜头推（新逻辑改用 metric，不再单看 z） */
 export function isForwardPush(vx, vy, vz, sizeRate = 0) {
   const lateral = Math.hypot(vx, vy);
@@ -159,6 +209,7 @@ export class HandGestureTracker {
     this.hands = new Map();
     this.lastPunch = -Infinity;
     this.lastBoom = -Infinity;
+    this.lastLaser = -Infinity;
     this.lastT = 0;
   }
 
@@ -166,6 +217,7 @@ export class HandGestureTracker {
     this.hands.clear();
     this.lastPunch = -Infinity;
     this.lastBoom = -Infinity;
+    this.lastLaser = -Infinity;
     this.lastT = 0;
   }
 
@@ -174,13 +226,21 @@ export class HandGestureTracker {
     const st = this.hands.get(id);
     this.hands.delete(id);
     if (!st || !st.push || !st.push.active) return null;
+    if (st.lastOneFinger) return null; // 竖指收手不该补一拳
     const at = this._mono(t);
     const elapsed = at - st.push.startT;
     st.push.active = false;
     if (elapsed < this.opts.minPushMs || st.push.peak < this.opts.pushStart) return null;
     if (at - this.lastPunch < this.opts.punchCooldownMs) return null;
     this.lastPunch = at;
-    return { skill: 'punch', power: powerFromSpeed(st.push.peak, this.opts), speed: st.push.peak, hand: id };
+    const palm = !!st.lastPalm;
+    const power = powerFromSpeed(st.push.peak, this.opts);
+    return {
+      skill: palm ? 'boom' : 'punch',
+      power: palm ? Math.min(1, power * 1.15) : power,
+      speed: st.push.peak,
+      hand: id,
+    };
   }
 
   /** 诊断读数（面板用）：当前这只手的状态 */
@@ -189,6 +249,7 @@ export class HandGestureTracker {
     if (!st) return null;
     return {
       fist: !!st.lastFist,
+      oneFinger: !!st.lastOneFinger,
       curled: st.lastCurled || 0,
       holdMs: st.fistSince ? Math.max(0, t - st.fistSince) : 0,
       metric: st.metric || 0,
@@ -213,6 +274,9 @@ export class HandGestureTracker {
         size: 0,
         metric: 0,
         lastFist: false,
+        lastOneFinger: false,
+        pointSince: 0,
+        laserLatched: false,
         lastCurled: 0,
         fistSince: 0,
         boomLatched: false,
@@ -266,35 +330,42 @@ export class HandGestureTracker {
     }
     st.metric = metric;
 
-    // —— ① 握拳蓄力 → boom ——
+    // —— ① 握拳 / 张掌：只看这一推是“拳”还是“掌”，不再有握拳引爆 ——
     const curled = fistScore(lms, o);
     const fist = curled >= o.fistFingers;
+    // 手指基本伸直 = 张掌（掌击 → 如来神掌）
+    const openPalm = !fist && curled <= o.palmCurlMax;
+    const oneFinger = isOneFinger(lms, o);
     st.lastFist = fist;
+    st.lastPalm = openPalm;
+    st.lastOneFinger = oneFinger;
     st.lastCurled = curled;
+    if (!oneFinger) {
+      st.pointSince = 0;
+      st.laserLatched = false;
+    } else if (!st.pointSince) {
+      st.pointSince = t;
+    }
+    // —— 一阳指：竖起食指指向屏幕，保持一小会儿就射一次，松指复位后可再射 ——
+    if (oneFinger && !st.laserLatched && !touchEdgePending(lms, o)
+      && t - st.pointSince >= o.laserHoldMs && t - this.lastLaser >= o.laserCooldownMs) {
+      st.laserLatched = true;
+      this.lastLaser = t;
+      st.push.active = false; // 竖指期间别再混进推拳
+      return { skill: 'laser', power: 0.95, speed: 0.9, hand: id };
+    }
     if (!fist) {
       st.fistSince = 0;
       if (!st.openSince) st.openSince = t;
-      if (st.boomLatched && t - st.openSince >= o.fistReleaseMs) st.boomLatched = false;
-    } else if (speed3 >= o.fistStillSpeed || metric >= o.pushStart) {
-      st.fistSince = 0; // 手在快速移动 / 明显推近：算推拳，不蓄爆炸
     } else {
       st.openSince = 0;
-      if (!st.boomLatched) {
-        if (!st.fistSince) st.fistSince = t;
-        const cooled = t - this.lastBoom >= o.fistCooldownMs;
-        const afterPunch = t - this.lastPunch >= o.punchBoomGapMs;
-        if (t - st.fistSince >= o.fistHoldMs && cooled && afterPunch) {
-          st.boomLatched = true;
-          st.fistSince = 0;
-          st.push.active = false;
-          st.push.quiet = 0;
-          this.lastBoom = t;
-          return { skill: 'boom', power: 1, speed: speed3, hand: id };
-        }
-      }
     }
 
-    // —— ② 推近 → punch（张掌或拳都算） ——
+    // —— ② 推近 → punch / boom（张掌或拳都算）；竖指状态交给一阳指 ——
+    if (oneFinger) {
+      st.push.active = false;
+      return null;
+    }
     const P = st.push;
     const touchEdge = box.minX < EDGE_MARGIN || box.maxX > 1 - EDGE_MARGIN || box.minY < EDGE_MARGIN || box.maxY > 1 - EDGE_MARGIN;
     if (!P.active) {
@@ -328,9 +399,12 @@ export class HandGestureTracker {
 
     this.lastPunch = t;
     st.fistSince = 0;
+    const power = powerFromSpeed(P.peak, o);
+    const skill = openPalm ? 'boom' : 'punch';
+    if (skill === 'boom') this.lastBoom = t;
     return {
-      skill: 'punch',
-      power: powerFromSpeed(P.peak, o),
+      skill,
+      power: skill === 'boom' ? Math.min(1, power * 1.15) : power,
       speed: P.peak,
       hand: id,
     };

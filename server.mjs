@@ -38,7 +38,7 @@ const MIME = {
 
 const sseClients = new Set();
 const MAX_BODY = 16 * 1024;
-const PHONE_KINDS = new Set(['hello', 'ping', 'punch', 'slash', 'boom', 'stack']);
+const PHONE_KINDS = new Set(['hello', 'ping', 'punch', 'slash', 'boom', 'laser', 'stack', 'charge']);
 const HIT_SKILLS = new Set(['punch', 'slash', 'boom', 'mold']);
 
 let httpsReady = false;
@@ -288,7 +288,14 @@ async function handleApi(req, res, url) {
       ips.find((ip) => ip.startsWith('10.')) ||
       ips[0] ||
       '127.0.0.1';
-    sendJson(res, 200, { ok: true, ips, preferred, https: httpsReady, httpsPort });
+    // 可选公网隧道（tools/tunnel.mjs 写入）：受信任 HTTPS，手机扫码即用，无需信任自签证书
+    let publicUrl = '';
+    try {
+      publicUrl = readFileSync(join(root, '.workbuddy', 'public-url.txt'), 'utf8').trim().replace(/\/$/, '');
+    } catch {
+      /* 未启用隧道时保持局域网方案 */
+    }
+    sendJson(res, 200, { ok: true, ips, preferred, https: httpsReady, httpsPort, publicUrl });
     return;
   }
 
@@ -312,7 +319,15 @@ async function handleApi(req, res, url) {
     const force = Math.min(1, Math.max(0, Number(action.force) || 0));
     const grade = /^(C|B|A|S|SS|SSS)$/.test(String(action.grade || '')) ? action.grade : 'C';
     const at = Number(action.at) || 0;
-    broadcast('desktop', { type: 'phone', phoneId, action: { kind, power, force, grade, at }, at: Date.now() });
+    // 蓄力预览：0–1 进度 + 招式名（目前只有斩击）
+    const charge = Math.min(1, Math.max(0, Number(action.charge) || 0));
+    const skill = String(action.skill || '').slice(0, 16);
+    broadcast('desktop', {
+      type: 'phone',
+      phoneId,
+      action: { kind, power, force, grade, charge, skill, at },
+      at: Date.now(),
+    });
     if (kind === 'hello') {
       broadcast('desktop', {
         type: 'phone-status',

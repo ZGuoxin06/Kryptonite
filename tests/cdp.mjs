@@ -5,7 +5,7 @@
  * page.events 里累积 Runtime.exceptionThrown / console 消息。
  */
 import { spawn } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const EDGE = process.env.EDGE_PATH || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
@@ -107,6 +107,7 @@ function startEdgeViaPowerShell(args) {
 }
 
 export async function launchEdge({ port = 9222 + Math.floor(Math.random() * 500), profileDir, extraArgs = [] } = {}) {
+  const autoProfile = !profileDir;
   const profile = profileDir || `${process.env.TEMP}\\krypt_edge_${Date.now()}`;
   const args = [
     '--headless=new',
@@ -146,12 +147,23 @@ export async function launchEdge({ port = 9222 + Math.floor(Math.random() * 500)
   }
 
   async function close() {
-    if (psPid) {
-      try { spawn('taskkill', ['/PID', String(psPid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ignore */ }
-    } else {
-      try { proc.kill(); } catch { /* ignore */ }
+    // Edge 会派生一堆子进程，只 kill 启动器会留下孤儿进程 + 几十 MB 的临时 profile，
+    // Windows 上按进程树强杀（都是本机测试进程，安全）。
+    const pid = psPid || (proc && proc.pid) || 0;
+    if (pid && process.platform === 'win32') {
+      try { spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' }); } catch { /* ignore */ }
+    } else if (proc) {
+      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
     }
-    await delay(300);
+    await delay(600);
+    // 自己建的临时 profile 顺手删掉：单次跑能留几十 MB，攒几次就是几百 MB
+    if (autoProfile) {
+      try {
+        await rm(profile, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+      } catch (err) {
+        console.warn(`[cdp] 临时 profile 未删净: ${profile} (${err.code || err.message})`);
+      }
+    }
   }
 
   return { proc, psPid, port, newPage, close };

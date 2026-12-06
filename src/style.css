@@ -197,6 +197,142 @@ html, body, #app {
   transition: width 120ms ease, height 120ms ease;
 }
 
+/* ---------- 时间流逝倍率 ---------- */
+.hud-bottom .timescale {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+}
+.hud-bottom .timescale-label { color: #6f7787; flex: none; white-space: nowrap; }
+.hud-bottom .time-val {
+  color: #d8b06a;
+  font-family: var(--mono);
+  font-size: 10px;
+  min-width: 42px;
+  text-align: center;
+  flex: none;
+  white-space: nowrap;
+}
+.hud-bottom .time-range {
+  width: 96px;
+  height: 14px;
+  margin: 0 2px;
+  accent-color: #d8b06a;
+  cursor: pointer;
+  flex: none;
+}
+/* 长操作提示吃掉剩余空间并省略，避免把左侧的笔刷 / 时间控件挤成竖排 */
+.hud-bottom .hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 星球完整度面板 ---------- */
+.integrity {
+  position: absolute;
+  top: 64px;
+  left: 22px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: linear-gradient(160deg, rgba(11, 16, 24, 0.86), rgba(7, 10, 16, 0.62));
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  --state: #5fbfa3;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+.integrity[data-state="pristine"] { --state: #7ad0b0; }
+.integrity[data-state="fine"] { --state: #5fbfa3; }
+.integrity[data-state="worn"] { --state: #d8ab5f; }
+.integrity[data-state="hurt"] { --state: #d08a5c; }
+.integrity[data-state="broken"] { --state: #c8563f; }
+/* 崩坏时整块面板也染一层红边，余光就能感觉到星球快没了 */
+.integrity[data-state="hurt"] { border-color: rgba(208, 138, 92, 0.3); }
+.integrity[data-state="broken"] { border-color: rgba(200, 86, 63, 0.38); }
+
+.integrity-ring { position: relative; width: 62px; height: 62px; flex: none; }
+.integrity-ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.integrity-ring circle { fill: none; stroke-width: 5; }
+.integrity-ring .ir-track { stroke: rgba(255, 255, 255, 0.09); }
+.integrity-ring .ir-bar {
+  stroke: var(--state);
+  stroke-linecap: round;
+  stroke-dasharray: 188.5;
+  stroke-dashoffset: 0;
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--state) 60%, transparent));
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.4s ease;
+}
+.ir-num {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--state);
+  transition: color 0.4s ease;
+}
+.ir-num b { font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
+.ir-num i { font-style: normal; font-size: 9px; opacity: 0.6; transform: translateY(-4px); }
+
+.integrity-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.integrity-head { display: flex; align-items: center; gap: 7px; }
+.integrity-title { font-size: 10px; letter-spacing: 0.18em; color: #6f7787; white-space: nowrap; }
+.integrity-state {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  padding: 0 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 3px;
+  color: var(--state);
+  transition: color 0.4s ease, border-color 0.4s ease;
+}
+.integrity-warn {
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: #d08a5c;
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: max-height 0.25s ease, opacity 0.25s ease;
+}
+.integrity-warn.on { max-height: 13px; opacity: 1; }
+.integrity-stats { display: flex; gap: 9px; list-style: none; }
+.integrity-stats li {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: #6f7787;
+}
+.integrity-stats b {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #cfc8bc;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.25s ease;
+}
+.integrity-stats b.bump { color: var(--state); }
+.integrity.is-drop { animation: integrity-drop 0.6s ease; }
+@keyframes integrity-drop {
+  0% { border-color: rgba(200, 86, 63, 0.75); box-shadow: 0 0 0 0 rgba(200, 86, 63, 0.42); }
+  100% { border-color: var(--line); box-shadow: 0 0 0 14px rgba(200, 86, 63, 0); }
+}
+
 .cursor-hint {
   position: absolute;
   left: 50%;
@@ -213,19 +349,25 @@ html, body, #app {
 
 @media (max-width: 760px) {
   .hud-bottom .hint { display: none; }
+  .hud-bottom .time-range { width: 72px; }
   .hud-top { gap: 16px; padding: 0 14px; }
   .rail-left { left: 10px; }
   .rail-right { right: 10px; gap: 9px; }
   .skill { width: 40px; height: 40px; }
   .mode { width: 30px; height: 30px; }
+  .integrity { top: 58px; left: 10px; gap: 9px; padding: 8px 10px 8px 9px; }
+  .integrity-ring { width: 52px; height: 52px; }
+  .ir-num b { font-size: 14px; }
+  .integrity-stats { gap: 7px; }
 }
 
 /* ---------- 开始页 ---------- */
 
-.hud-top, .rail, .hud-bottom { transition: opacity 0.45s ease, visibility 0s linear 0s; }
+.hud-top, .rail, .hud-bottom, .integrity { transition: opacity 0.45s ease, visibility 0s linear 0s; }
 body.start-open .hud-top,
 body.start-open .rail,
-body.start-open .hud-bottom {
+body.start-open .hud-bottom,
+body.start-open .integrity {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;

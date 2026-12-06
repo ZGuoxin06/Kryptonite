@@ -108,19 +108,56 @@
       letter-spacing: 0.16em;
       color: #5f6674;
     }
-    #pad .charge {
+    #pad .aim {
       position: absolute;
       left: 50%;
-      bottom: 30px;
-      width: 0;
-      height: 3px;
-      transform: translateX(-50%);
-      border-radius: 2px;
-      background: var(--accent);
+      top: 40%;
+      width: min(46vw, 210px);
+      aspect-ratio: 1;
+      transform: translate(-50%, -50%) scale(0.55);
+      border: 2px dashed rgba(191, 233, 255, 0.5);
+      border-radius: 50%;
       opacity: 0;
-      transition: opacity 0.15s;
+      transition: opacity 0.12s;
+      pointer-events: none;
     }
-    #pad .charge.on { opacity: 0.9; }
+    .charge-wrap {
+      position: absolute;
+      left: 50%;
+      top: 40%;
+      width: min(46vw, 210px);
+      aspect-ratio: 1;
+      transform: translate(-50%, -50%);
+      opacity: 0;
+      transition: opacity 0.16s;
+      pointer-events: none;
+    }
+    .charge-wrap.on { opacity: 1; }
+    .charge-wrap svg { width: 100%; height: 100%; display: block; }
+    .charge-wrap .track { fill: none; stroke: rgba(255, 255, 255, 0.09); stroke-width: 6; }
+    .charge-wrap .fill {
+      fill: none;
+      stroke: #bfe9ff;
+      stroke-width: 6;
+      stroke-linecap: round;
+      stroke-dasharray: 327;
+      stroke-dashoffset: 327;
+      transform: rotate(-90deg);
+      transform-origin: 50% 50%;
+      filter: drop-shadow(0 0 6px currentColor);
+    }
+    .charge-mid {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      pointer-events: none;
+    }
+    #charge-grade { font-size: 30px; font-weight: 700; letter-spacing: 0.02em; color: #bfe9ff; line-height: 1; }
+    #charge-pct { font-size: 9.5px; letter-spacing: 0.14em; color: #8c93a3; }
     #motion-row {
       display: flex;
       align-items: center;
@@ -231,7 +268,7 @@
     #toast {
       position: fixed;
       left: 50%;
-      bottom: calc(88px + env(safe-area-inset-bottom));
+      bottom: calc(126px + env(safe-area-inset-bottom));
       transform: translateX(-50%);
       padding: 8px 14px;
       border-radius: 999px;
@@ -263,8 +300,18 @@
 
   <main id="pad">
     <div class="planet" aria-hidden="true"></div>
-    <div class="charge" id="charge"></div>
-    <p class="hint">推 = 拳 · 横/竖 = 斩 · 回收 = 爆 · 点 = 捏</p>
+    <div class="aim" id="aim"></div>
+    <div class="charge-wrap" id="charge-wrap">
+      <svg viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="track" cx="60" cy="60" r="52"></circle>
+        <circle id="charge-ring" class="fill" cx="60" cy="60" r="52"></circle>
+      </svg>
+      <div class="charge-mid">
+        <b id="charge-grade">C</b>
+        <small id="charge-pct">0%</small>
+      </div>
+    </div>
+    <p class="hint">摇 = 蓄力斩 · 推 = 拳 · 长按 = 神掌 · 点「指」= 激光贯穿</p>
   </main>
 
   <div id="motion-row">
@@ -280,9 +327,10 @@
   <p id="motion-note"></p>
 
   <section class="skills">
-    <button type="button" data-skill="punch"><b>拳</b><small>或向前推</small></button>
-    <button type="button" data-skill="slash"><b>斩</b><small>或横挥</small></button>
-    <button type="button" data-skill="boom"><b>爆</b><small>或回收 / 长按</small></button>
+    <button type="button" data-skill="punch"><b>拳</b><small>推手机 / 握拳</small></button>
+    <button type="button" data-skill="slash"><b>斩</b><small>摇动蓄力 · 长按也行</small></button>
+    <button type="button" data-skill="boom"><b>掌</b><small>按住连拍</small></button>
+    <button type="button" data-skill="laser"><b>指</b><small>一阳指激光</small></button>
   </section>
 
   <div id="flash"></div>

@@ -28,24 +28,42 @@ export const MIN_HEIGHT = -(PLANET_RADIUS - 0.06);
 export const BRUSH = {
   angle: 0.09, // 当前笔刷半径（rad），默认略大于旧的 0.05
   baseAngle: 0.09, // 技能半径倍率基准
-  min: 0.012, // 最小笔刷：比原来小约 1/3，能精修单块土（贴地预览圈仍按 angle×2.8 显示）
+  // 最小笔刷：0.001 —— 爆炸默认就走这个点状档，能精确穿针眼
+  min: 0.001,
   max: 0.32,
   step: 0.015, // 每次按键 / 滚轮调节增量
   sliderStep: 0.001, // HUD 滑块步进：与 setBrushAngle 的 0.001 量化对齐，默认值和键盘步进都落在刻度上
   stackDepth: 0.11, // 左键单击堆土深度（×R），比旧的 0.035R 明显加厚
   digDepth: 0.055, // 右键挖土深度（×R）
+  // 用户是否手动调过笔刷：没调过时爆炸 / 一阳指走各自的专属默认值；调过之后完全听滑块的。
+  userSet: false,
 };
 
 /** 修改笔刷半径并返回量化后的值（三位小数，避免浮点累积误差） */
 export function setBrushAngle(value) {
   const v = Math.min(BRUSH.max, Math.max(BRUSH.min, value));
   BRUSH.angle = Math.round(v * 1000) / 1000;
+  BRUSH.userSet = true;
   return BRUSH.angle;
 }
 
 /** 笔刷相对基准的倍率，技能/特效/碎片范围统一乘它 */
 export function brushScale() {
   return BRUSH.angle / BRUSH.baseAngle;
+}
+
+/**
+ * 技能实际用的笔刷角。用户没碰过滑块时，爆炸 / 一阳指走专属默认笔刷（点状爆破 / 细激光）；
+ * 一旦手动调过笔刷，就完全按滑块的全局值走，避免“我调了笔刷怎么没反应”。
+ */
+export function skillBrush(skill) {
+  const own = SKILLS[skill] && SKILLS[skill].brush;
+  return !BRUSH.userSet && own ? own : BRUSH.angle;
+}
+
+/** 技能笔刷相对基准的倍率 */
+export function skillBrushScale(skill) {
+  return skillBrush(skill) / BRUSH.baseAngle;
 }
 
 /**
@@ -75,10 +93,28 @@ export const CAM_START = 4.2 * WORLD_SCALE;
 export const ORBIT_PERIOD = 42 * SLOW_FACTOR;
 
 /** 技能 */
+// 三招都改成“可连发”：拳击 / 掌击没有攻击间隔，斩击由摇动蓄力决定节奏。
+// cooldown 只做防抖（同帧重复事件），不再当作“攻击间隔”用。
 export const SKILLS = {
-  punch: { label: '拳击', cooldown: 0.25, clayCost: 8, fragments: 7, radius: 0.17, depth: 0.07, impulse: 1.0 },
-  slash: { label: '斩击', cooldown: 0.6, clayCost: 15, fragments: 11, radius: 0.075, depth: 0.18, impulse: 0.9 },
-  boom: { label: '爆炸', cooldown: 1.5, clayCost: 40, fragments: 30, radius: 0.4, depth: 0.26, impulse: 2.6 },
+  punch: { label: '拳击', cooldown: 0.05, clayCost: 8, fragments: 7, radius: 0.17, depth: 0.07, impulse: 1.0 },
+  slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.075, depth: 0.18, impulse: 0.9 },
+  // 爆炸默认走点状笔刷 0.001（不受全局 0.09 影响），手动调过滑块后改听滑块
+  boom: { label: '爆炸', cooldown: 0.1, clayCost: 40, fragments: 30, radius: 0.4, depth: 0.26, impulse: 2.6, brush: 0.001 },
+  // 一阳指：细如指尖的贯穿激光，前后各打穿一个孔
+  laser: { label: '一阳指', cooldown: 0.18, clayCost: 26, fragments: 10, radius: 0.035, depth: 0.42, impulse: 1.4, brush: 0.012 },
+};
+
+/**
+ * 手机「摇动蓄力」：不断摇晃手机，3 秒把斩击从 C 叠到 SSS。
+ * 摇得越密充能越快；停手 chargeRelease 毫秒后自动释放这一斩。
+ */
+export const CHARGE = {
+  window: 3000, // 满蓄力时长（ms）：持续摇 3 秒到 SSS
+  shakeWindow: 420, // 超过这么久没摇动就算停手
+  releaseAfter: 420, // 停手后延迟释放（ms），留一口气给“再补一下”
+  tick: 70, // 蓄力预览上传到桌面的最小间隔（ms）
+  minStart: 0.05, // 起手最小蓄力，避免轻碰就放
+  energyGain: 1.35, // 摇动强度对充能速度的放大上限
 };
 
 /**
@@ -124,7 +160,30 @@ export const MINION_COUNT = 27; // 默认演示人数 ×3（9 → 27，仍低于
 export const MINION_SPEED = 0.1833; // 弧度 / 秒（原 0.55 的 1/3，慢悠悠行动）
 // 星球放大后爆炸块更大更多：提高同屏实体上限，超出部分进入 Fragments 队列补生成，
 // 确保“炸多少 = 地上/空中与小人手上有多少”，不会被上限悄悄吞掉。
-export const MAX_FRAGMENTS = 160;
+// 碎石整体调碎后单次爆发块数上限提到 280（EJECTA.countMax），
+// 同屏实体上限同步抬高，避免落地排队把天上绕行的块堵住。
+export const MAX_FRAGMENTS = 280;
+
+/**
+ * 星球实体碎石层：整个球体从表面到球心都由真实碎石块构成，不只是表面一层皮。
+ * 每一层按半径平方递减铺块，挖开多深就露出多深的石头 —— 破坏是「把实体块
+ * 从星球上剥离」，不是把平滑的高度场往下压。
+ * 爆炸时从命中处「征用」这些石头直接抛飞：同一块石头从星球 → 太空 →
+ * 落地始终是同一个几何/身份，不会出现「土块凭空消失、太空凭空生成」。
+ */
+export const SURFACE_CRUST = {
+  count: 560, // 最外层碎石数；内层按 (半径/球半径)² 递减
+  layers: 44, // 从地表到球心的实体层数
+  layerStep: 0.095, // 层间距（世界单位）：44 × 0.095 ≈ 4.18 ≈ 球半径，挖到球心都有实体
+  minSize: 0.016, // 世界单位半径：比落地块略小，铺满也不显杂乱
+  maxSize: 0.042,
+  seat: 0.42, // 石块中心埋入地表的比例（0.42 = 大半露出）
+  revealMargin: 0.03, // 挖深接近本层深度时提前露出，坑壁形成碎裂边缘
+  refreshInterval: 0.3, // 全量重算显露状态的间隔（s），只在挖深变化后写矩阵
+  refillAt: 1200, // 可用块低于此值就悄悄补充
+  refillBatch: 96, // 每次补充数量
+  refillInterval: 1.6, // 补充检查间隔（s）
+};
 
 /**
  * 土块质量 / 爆炸冲量 / 轨道耦合。
@@ -155,11 +214,16 @@ export const CRATER_FILL = {
   // massPerR3 是每 R³ 坑折的粘土数；massToSoil 补偿碎片尺寸 clamp 造成的质量缺口，
   // 让「搬回来的总质量」恰好等于「挖掉的总土方」。不再是拍脑袋的体积膨胀。
   massToSoil: 1.41,
+  // 一个坑大约几趟补完：补坑按「坑的土方」分摊，不按碎块质量逐块搬，
+  // 否则碎块被切得很碎时（单块 0.01 黏土）一个坑要跑几十上百趟。
+  tripsPerCrater: 6,
   // deform 的有效面积系数：deform 内部 reach=angle×2.8，衰减 cos²(θπ/2reach) 的
   // 面积积分 = 2×2.8²×∫₀¹u·cos²(uπ/2)du ≈ 2.332。抬升量必须除掉它，否则会堆出尖刺。
   deformAreaK: 2.332,
   maxFraction: 0.48, // 单块最多填掉坑深的 48%，保证至少两趟
-  minDepth: 0.006, // ×R，剩余小于此值视为填平
+  // ×R，剩余小于此值视为填平。必须小于 ECO_DAMAGE_TOL(0.005R)，
+  // 否则坑刚从列表删掉时地表仍低于完整度容差，HUD 数字不会回升。
+  minDepth: 0.0035,
 };
 
 /**
@@ -219,7 +283,13 @@ export const MINION_RAGDOLL = {
   flingPower: 1.2, // 随技能威力追加
   hop: (0.6 * Math.sqrt(BASE_RADIUS) * WORLD_SCALE) / SLOW_FACTOR, // 击飞离地初速
   hopPower: (0.7 * Math.sqrt(BASE_RADIUS) * WORLD_SCALE) / SLOW_FACTOR,
-  bounces: 2, // 落地额外弹跳次数（+round(power)）
+  // 重击抛飞：爆炸 / 满力命中不再只是贴地弹一下，而是真正被抛离球面
+  // （高度 ∝ 初速²，2.6 倍 ≈ 升到 1R 高空），轻击仍保持贴地翻滚。
+  blastPower: 0.55, // 达到该力度即按重击处理
+  blastLift: 2.6, // 离地初速倍率
+  blastFling: 1.35, // 切向甩飞倍率
+  blastTime: 2.4, // 滞空额外追加的倒地时长（避免空中就爬起）
+  bounces: 2, // 落地额外弹跳次数（+round(power）)
   bounce: 0.42, // 弹跳速度保留
   spin: 3.2, // 空中翻滚/四肢乱甩角速度
   spinPower: 3.8,
@@ -263,3 +333,130 @@ export const MINION_PHYSICS = {
 /** 生态 */
 export const ECO_TICK = 5; // 秒
 export const ECO_PER_REPAIR = 1.4;
+/** 长树门槛：星球完整度（完好地表占比，原始星球 = 100%）高于该值才在平整处自然长树 */
+export const ECO_TREE_INTEGRITY = 0.8;
+/** 平整判定：地表高度偏离基准球面超过该值（坑 / 土堆）就不算平整，不长树；超过 2 倍则已长出的树被埋掉 */
+export const ECO_TREE_FLAT = 0.02 * PLANET_RADIUS;
+/** 完整度统计：地表比基准面低超过该值就算被破坏（比平整容差更严，坑口边缘也算塌陷） */
+export const ECO_DAMAGE_TOL = 0.005 * PLANET_RADIUS;
+
+/**
+ * 生态物件（树 / 田 / 小屋）被炸飞、飘在太空里被碎块撞碎。
+ * 起飞速度、引力、阻尼都与 Ejecta 的碎石同一套标定（Ecology 内部读 EJECTA），
+ * 这里只放「物件专属」的倍率，保证树和碎石在同一片天空里按同一套物理飞。
+ */
+export const ECO_FLIGHT = {
+  rimFrac: 1.45, // 掀飞范围 = 本次坑缘角半径 × 该倍率（坑沿外的物件也会被掀起来）
+  minRim: 0.1, // rad：拳击/斩击的小坑也要能吹飞脚边的树
+  maxRim: 0.66, // rad：爆炸坑口覆盖范围上限
+  up: 1.15, // 径向初速（世界单位/s）：先真的被掀起来
+  orbitK: 0.8, // 切向初速 = 该高度圆速度 × k（低于圆速度 → 起手是一条大弧）
+  lateral: 0.33, // 沿「远离炸点」方向的额外初速
+  /** 入轨段：飞出坑沿后被拉进碎块带所在的高度，之后就像碎石一样飘着 */
+  settle: 1.8, // 入轨过渡时长（s）
+  laneMin: 0.26, // 并入的轨道高度下限（R，与碎石环带一致）
+  laneMax: 0.4, // 上限
+  settleK: 16, // 径向弹簧刚度：把物件拉到目标轨道半径
+  settleDamp: 5.5, // 径向阻尼
+  settleTangent: 1.6, // 切向收敛速度（把切向速度调到该高度的圆速度）
+  orbitHold: 1.02, // 入轨后的切向速度 = 圆速度 × 该值（略高 → 椭圆，近地点不会掉地表）
+  drag: 0.05, // 近真空阻尼（/s）
+  holdMin: 7, // 稳定飘行时长下限（s）：之后阻尼加大，开始螺旋下降
+  holdMax: 14, // 上限
+  decayDrag: 0.35, // 到时长后额外叠加的阻尼（/s）
+  spinMin: 2.4, // 翻滚角速度下限（rad/s）
+  spinMax: 6.2, // 翻滚角速度上限
+  roofBoost: 1.65, // 小屋裂开时屋顶比墙体多出来的上抛倍率
+  pieceSpread: 0.5, // 墙体 / 屋顶互相分开的速度
+  grace: 1.1, // 起飞后这段时间不参与碎块碰撞（否则一炸就当场成粉）
+  hitPad: 0.24, // 正面撞上的判定半径（世界单位）
+  hitScan: 2.4, // 陨石密度扫描半径：附近碎块越多越容易被打中
+  hitRate: 0.05, // 每块附近碎块每秒的命中概率
+  landLift: 0.02, // 离地表多近算撞地
+  ttl: 26, // 最长飘多久（s）：超时自行碎成粉末，绝不留在天上
+  puff: 11, // 成粉时喷几团尘雾
+};
+
+/**
+ * 河流：一条贴着球面蜿蜒的水带。
+ * 不再用“球壳切一片”那种直筒弧带——那样河是笔直的一段圆环，还会从树/房子/田里穿过去。
+ * 现在按球面路径一段段铺 ribbon，路径本身做避障转向，绕开已有物件。
+ */
+export const RIVER = {
+  seg: 34, // 路径段数（每段约 0.03 rad，弯得顺、顶点又不多）
+  len: 0.95, // 总弧长（rad）：约 3.8 世界单位，绕球约 1/7 周
+  wide: 0.34, // 河宽（世界单位）：和树高 0.396 差不多，从天上看是一条明显的水线
+  wideMouth: 0.46, // 河口（路径末端）宽度：出水口张开放宽
+  narrowHead: 0.3, // 源头宽度倍率：水从山脚细细渗出来
+  lift: 0.004 * WORLD_SCALE, // 水面抬离地表（世界单位）：贴地但不被三角面吞掉
+  clear: 0.085, // rad：河道中线与树/田/房的最小角距（不种在河里）
+  avoid: 0.17, // rad：前方这个范围内有物件就转向绕开
+  curve: 0.2, // rad/段：蜿蜒的最大转向角（0.2 已经是很明显的 S 弯）
+  wiggle: 0.06, // rad/段：叠加的随机抖动，避免两条河弯成一模一样
+  edgeJitter: 0.12, // 河岸宽度的随机抖动比例：岸边不是尺子画出来的直线
+  splashClear: 0.11, // rad：爆炸落点离河道中线小于这个距离就会掀出水花
+  splashN: 30, // 水花粒子数（基准，按威力再乘）
+  splashUp: 3.4, // 水柱初速（世界单位/s）：水要真的被掀到一人多高
+  splashSpread: 1.2, // 水花横向散开速度
+  splashGrav: 6, // 水花回落的重力（世界单位/s²）：水珠要真的落回河里
+};
+
+/**
+ * 火山：两条河都出现之后才隆起（生态值拉满阶段的“地标”）。
+ * 高度 / 半径都按星球半径取比例，不写死，星球再放大也不用改。
+ */
+export const VOLCANO = {
+  from: 42, // 生态值门槛：两条河之后（第一条 24 / 第二条 38）才隆起
+  height: 0.26 * PLANET_RADIUS, // 山高（世界单位）≈ 1.05
+  baseR: 0.22 * PLANET_RADIUS, // 山脚半径 ≈ 0.89：比高度略小，侧看是个明显的锥形
+  topR: 0.06 * PLANET_RADIUS, // 火山口半径 ≈ 0.24
+  craterDepth: 0.07 * PLANET_RADIUS, // 火山口内凹深度
+  seg: 22, // 周向分段
+  smokeEvery: 1.4, // 秒：冒一股烟
+  eruptEvery: 7.5, // 秒：喷一次火（火星 + 火光）
+  eruptPower: 0.9, // 喷发强度
+  clear: 0.28, // rad：与树/田/房/河的最小角距（山脚不能压村子）
+};
+
+/**
+ * 角色 / 植被真实身高（世界单位），用于"树比人大 1.5 倍"这类相对定尺。
+ * MINION_HEIGHT = MinionModel 的 TARGET_HEIGHT 0.132（模型归一化身高）× MinionRig 的 MINION_SCALE 2。
+ * 两者任一改动，这里必须跟着改，否则树高会一起错。
+ */
+export const MINION_HEIGHT = 0.264;
+
+/** 树高 / 小人高：用户要求"树应该比人大 1.5 倍" */
+export const TREE_HEIGHT_RATIO = 1.5;
+
+/** 树的目标总高（世界单位，含树干与树冠） */
+export const TREE_HEIGHT = MINION_HEIGHT * TREE_HEIGHT_RATIO;
+
+/** 房屋高 / 小人高：用户要求"房子要比人大 1.5 倍" */
+export const HOUSE_HEIGHT_RATIO = 1.5;
+
+/** 房屋目标总高（世界单位，含墙体与屋顶尖） */
+export const HOUSE_HEIGHT = MINION_HEIGHT * HOUSE_HEIGHT_RATIO;
+
+/**
+ * 农田边长相对原始建模尺寸的倍数：用户要求"田要比现在再大四倍"。
+ * 原始地块边长 0.05 × WORLD_SCALE = 0.15，×4 之后是 0.6（约为小人身高的 2.3 倍）。
+ */
+export const FARM_SCALE = 4;
+
+/** 农田边长（世界单位） */
+export const FARM_SIZE = 0.05 * WORLD_SCALE * FARM_SCALE;
+
+/**
+ * 时间流逝倍率：HUD 底部滑块控制。
+ * 所有模拟（公转 / 地形 / 小人 / 生态 / 技能冷却 / 碎石）统一乘该倍率；
+ * 倍率 >1 时主循环把加速后的 dt 拆成 ≤maxStep 的子步，避免弹簧、碰撞、
+ * 粒子积分在大 dt 下发散或穿透。命中停顿、蓄力窗口、音频按真实时间走，不受影响。
+ */
+export const TIME = {
+  min: 0.5,
+  max: 5,
+  step: 0.25,
+  default: 1,
+  maxStep: 1 / 60, // 单个子步的模拟时间上限（秒）
+  maxSteps: 24, // 每帧最多子步数（防止切回后台时一次补算过多）
+};
