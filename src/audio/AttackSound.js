@@ -2,7 +2,7 @@
  * 桌面攻击音效（WebAudio 合成，零外部资源）。
  *
  * 之前只有 boom 命中会放一段 wav，其他招式全靠画面。这里补一整套：
- *   cast    —— 出招音：导弹出膛 / 剑气破空 / 佛掌低吼 / 一阳指充能
+ *   cast    —— 出招音：拳头挥出 / 剑气破空 / 佛掌低吼 / 一阳指充能
  *   impact  —— 命中音：闷击 + 泛音 + 噪声，档位越高越亮越沉
  *   charge  —— 摇手机蓄力的持续升调（和手机端同一条节奏）
  *
@@ -110,7 +110,7 @@ export class AttackSound {
     const p = Math.min(1, Math.max(0.35, power));
     const fierce = grade === 'SS' || grade === 'SSS';
     if (skill === 'punch') {
-      // 导弹出膛：金属点击 + 上扬尾焰
+      // 拳头挥出：低频冲击 + 上扬破空
       this._tone({ from: 380 + 120 * p, to: 90, dur: 0.14, gain: 0.16, type: 'square' });
       this._noise({ from: 2600, to: 520, dur: 0.17, gain: 0.13 + 0.06 * p, q: 1.8 });
       if (fierce) this._tone({ from: 1200, to: 300, dur: 0.2, gain: 0.08, type: 'triangle', delay: 0.03 });

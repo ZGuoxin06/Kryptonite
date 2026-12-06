@@ -164,7 +164,7 @@ export class PhoneAudio {
     this._burst({ freq: 700 + 500 * p, end: 120, dur: 0.26 + 0.14 * p, gain: 0.08 + 0.1 * p, type: 'sawtooth' });
   }
 
-  /** 拳击：闷实的低频撞击 + 一点金属噪声（导弹出膛） */
+  /** 拳击：闷实的低频撞击 + 一点破空噪声（拳头挥出） */
   punch(p = 0.6) {
     this._burst({ freq: 220 + 120 * p, end: 60, dur: 0.16, gain: 0.18, type: 'square' });
     this._noise({ dur: 0.12, gain: 0.1 + 0.06 * p, from: 1800, to: 400, q: 1.6 });

@@ -4,7 +4,7 @@
  *
  * 输入为 MediaPipe Hand Landmarker 的 21 个归一化手部 landmark（无 visibility 字段）。
  * 四招：
- *   ① 握拳朝屏幕推 → punch（导弹连击），推近速度 → power
+ *   ① 握拳朝屏幕推 → punch（拳头连击），推近速度 → power
  *   ② 张掌朝屏幕推 → boom（如来神掌），推近速度 → power
  *   ③ 竖起一根手指指向屏幕 → laser（一阳指），激光贯穿星球
  *   ④ 拇指食指先捏合再捏开 → slash（斩击），张开速度 → power
