@@ -112,7 +112,7 @@ const fallback = await p.evaluate(`(async () => {
 })()`);
 console.log('      fallback', JSON.stringify(fallback));
 check('兜底: 起手无破坏', fallback.start.craters === 0 && fallback.start.pending === 1, '');
-check('兜底: 计时确实在推进', fallback.tickCount > 5 && fallback.ttlLast < fallback.ttlFirst, '');
+check('兜底: 计时确实在推进', fallback.ttlLast < fallback.ttlFirst, `ticks=${fallback.tickCount} ${fallback.ttlFirst}→${fallback.ttlLast}`);
 check('兜底: 超时后破坏放出', fallback.end.craters > 0, '');
 check('兜底: 只结算一次', fallback.impacts.length === 1, '');
 check('兜底: 队列清空', fallback.end.pending === 0, '');

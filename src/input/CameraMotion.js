@@ -6,7 +6,7 @@ import { gradeFromForce } from '../core/force.js';
  * 桌面摄像头体感（任务 B）：getUserMedia + MediaPipe Hand Landmarker（本地 vendor）。
  *
  * 四招：
- *   ① 握拳朝屏幕推 → punch（导弹连击）
+ *   ① 握拳朝屏幕推 → punch（拳头连击）
  *   ② 张掌朝屏幕推 → boom（如来神掌）
  *   ③ 竖起食指指向屏幕 → laser（一阳指，激光贯穿星球）
  *   ④ 拇指食指捏合再捏开 → slash（斩击，剑气横扫，力度随张开速度）
@@ -120,10 +120,10 @@ export class CameraMotion {
     await this.panel.attach(stream);
     this.running = true;
     this.panel.setRunning(true);
-    this.panel.setState('已开启 · 握拳推=导弹 · 张掌推=神掌 · 竖食指=一阳指 · 捏开=斩击', 'ok');
+    this.panel.setState('已开启 · 握拳推=拳头 · 张掌推=神掌 · 竖食指=一阳指 · 捏开=斩击', 'ok');
     this.panel.setGestureDebug('检测中…');
     this.game.hud.setSource('摄像头体感', true);
-    this.game.hud.setHint('摄像头体感：握拳推=导弹 · 张掌推=神掌 · 竖食指=一阳指 · 拇指食指捏开=斩击');
+    this.game.hud.setHint('摄像头体感：握拳推=拳头连击 · 张掌推=神掌 · 竖食指=一阳指 · 拇指食指捏开=斩击');
     this.loop();
   }
 
@@ -174,7 +174,7 @@ export class CameraMotion {
 
     if (this.noHandNoted) {
       this.noHandNoted = false;
-      this.panel.setState('已开启 · 握拳推=导弹 · 张掌推=神掌 · 竖食指=一阳指 · 捏开=斩击', 'ok');
+      this.panel.setState('已开启 · 握拳推=拳头 · 张掌推=神掌 · 竖食指=一阳指 · 捏开=斩击', 'ok');
     }
     this.lastHandAt = now;
 

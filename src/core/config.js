@@ -5,8 +5,8 @@ export const PLANET_RADIUS = 4.05;
 export const BASE_RADIUS = 1.35; // 上一版基准，用于保留放大前的手感系数
 export const WORLD_SCALE = PLANET_RADIUS / BASE_RADIUS; // 3
 export const SLOW_FACTOR = 2; // 时长 ×2，速度 ÷2，加速度 ÷4
-export const SEGMENTS = 180; // 12° chunk 对齐：360/12 = 30，每 chunk 6 格
-export const RINGS = 120; // 180/12 = 15，每 chunk 8 行
+export const SEGMENTS = 600; // 12° chunk 对齐：360/12 = 30，每 chunk 20 格
+export const RINGS = 360; // 180/12 = 15，每 chunk 24 行
 
 export const CLAY_TOTAL = 1000;
 
@@ -74,6 +74,23 @@ export function skillBrushScale(skill) {
 export function gestureBrushScale(skill) {
   const own = SKILLS[skill] && SKILLS[skill].brush;
   return (own || BRUSH.baseAngle) / BRUSH.baseAngle;
+}
+
+/**
+ * 笔刷倍率 → 视觉尺寸倍率（武器本体 + 命中特效共用）。
+ *
+ * 真实坑口半径 ∝ 笔刷倍率；但爆炸默认笔刷只有 0.001（倍率 0.011），
+ * 若视觉也按 0.011 缩会小到看不见，若像旧代码那样把倍率夹到下限 0.6
+ * 又会让针眼坑配上一大圈爆炸特效 —— 这就是“爆炸大小和笔刷显示范围不一致”的根因。
+ *
+ * 用平方根压缩 + 可见性下限：小笔刷的特效明显更小（点状 explosion 就是小火花），
+ * 大笔刷单调变大，且与 HUD 圆点显示的实际生效笔刷同源。
+ *   0.011(爆炸点状) → 0.32   0.133(激光) → 0.50
+ *   1(基准) → 1.00           2.6(最大笔刷) → 1.48
+ */
+export function visualScaleFromBrush(radiusScale) {
+  const rs = Number.isFinite(radiusScale) ? Math.max(0, radiusScale) : 1;
+  return Math.min(1.8, Math.max(0.32, 0.25 + 0.75 * Math.sqrt(rs)));
 }
 
 /**
