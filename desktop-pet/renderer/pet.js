@@ -473,7 +473,12 @@ function endDrag(e) {
 }
 
 pet.addEventListener('pointerup', endDrag);
-pet.addEventListener('pointercancel', endDrag);
+pet.addEventListener('pointercancel', (e) => {
+  // 窗口跟随光标移动时可能丢失指针捕获，不要因此中断拖动；
+  // 鼠标松开由主进程的 WM_LBUTTONUP 兜底。
+  if (dragging) return;
+  endDrag(e);
+});
 
 pet.addEventListener('contextmenu', (e) => {
   e.preventDefault();
