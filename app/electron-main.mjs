@@ -5,7 +5,7 @@
  */
 import { app, BrowserWindow, Menu, dialog, session, shell } from 'electron';
 import path from 'node:path';
-import { startServer } from './server.mjs';
+import { startServer } from '../server.mjs';
 
 let win = null;
 let server = null;
