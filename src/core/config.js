@@ -5,8 +5,8 @@ export const PLANET_RADIUS = 4.05;
 export const BASE_RADIUS = 1.35; // 上一版基准，用于保留放大前的手感系数
 export const WORLD_SCALE = PLANET_RADIUS / BASE_RADIUS; // 3
 export const SLOW_FACTOR = 2; // 时长 ×2，速度 ÷2，加速度 ÷4
-export const SEGMENTS = 180; // 12° chunk 对齐：360/12 = 30，每 chunk 6 格
-export const RINGS = 120; // 180/12 = 15，每 chunk 8 行
+export const SEGMENTS = 600; // 12° chunk 对齐：360/12 = 30，每 chunk 20 格
+export const RINGS = 360; // 180/12 = 15，每 chunk 24 行
 
 export const CLAY_TOTAL = 1000;
 
@@ -77,6 +77,23 @@ export function gestureBrushScale(skill) {
 }
 
 /**
+ * 笔刷倍率 → 视觉尺寸倍率（武器本体 + 命中特效共用）。
+ *
+ * 真实坑口半径 ∝ 笔刷倍率；但爆炸默认笔刷只有 0.001（倍率 0.011），
+ * 若视觉也按 0.011 缩会小到看不见，若像旧代码那样把倍率夹到下限 0.6
+ * 又会让针眼坑配上一大圈爆炸特效 —— 这就是“爆炸大小和笔刷显示范围不一致”的根因。
+ *
+ * 用平方根压缩 + 可见性下限：小笔刷的特效明显更小（点状 explosion 就是小火花），
+ * 大笔刷单调变大，且与 HUD 圆点显示的实际生效笔刷同源。
+ *   0.011(爆炸点状) → 0.32   0.133(激光) → 0.50
+ *   1(基准) → 1.00           2.6(最大笔刷) → 1.48
+ */
+export function visualScaleFromBrush(radiusScale) {
+  const rs = Number.isFinite(radiusScale) ? Math.max(0, radiusScale) : 1;
+  return Math.min(1.8, Math.max(0.32, 0.25 + 0.75 * Math.sqrt(rs)));
+}
+
+/**
  * POC-2 剪切响应（非牛顿粘土）。
  * 剪切率单位 R/s；0.15 / 0.50 与方案书 2.2 SHEAR PARAMS 对齐。
  * 慢压 → 深而宽（软），快击 → 浅而窄（硬）+ 打击泛白；
@@ -112,8 +129,9 @@ export const SKILLS = {
   slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.125, depth: 0.34, impulse: 0.9 },
   // 爆炸默认走点状笔刷 0.001（不受全局 0.09 影响），手动调过滑块后改听滑块
   boom: { label: '爆炸', cooldown: 0.1, clayCost: 40, fragments: 30, radius: 0.4, depth: 0.26, impulse: 2.6, brush: 0.001 },
-  // 一阳指：细如指尖的贯穿激光，前后各打穿一个孔
-  laser: { label: '一阳指', cooldown: 0.18, clayCost: 26, fragments: 10, radius: 0.035, depth: 0.42, impulse: 1.4, brush: 0.012 },
+  // 一阳指：指尖粗细的贯穿光束。默认笔刷 0.045（约为基准的一半，仍是一阳指的"细"），
+  // 半径 0.085 + 笔刷倍率给出看得见的穿孔；命中时直接挖到球心，前后两端真正打通。
+  laser: { label: '一阳指', cooldown: 0.18, clayCost: 26, fragments: 14, radius: 0.085, depth: 1, impulse: 1.4, brush: 0.045 },
 };
 
 /**

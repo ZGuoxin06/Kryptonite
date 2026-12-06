@@ -41,6 +41,9 @@ export class Game {
   constructor(canvas) {
     this.canvas = canvas;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    // 实体碎石投影：PCF 软阴影，代价可控（只有 key 光投影，范围限定在星球附近）
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -227,6 +230,18 @@ export class Game {
 
     const key = new THREE.DirectionalLight(0xfff3e2, 3.35);
     key.position.set(-4.5, 4.5, 5.5);
+    // 只让主光投影：阴影相机紧贴星球+近地轨道，1024 贴图足够小石块的影子
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 22;
+    key.shadow.camera.left = -7;
+    key.shadow.camera.right = 7;
+    key.shadow.camera.top = 7;
+    key.shadow.camera.bottom = -7;
+    key.shadow.bias = -0.0008;
+    key.shadow.normalBias = 0.028;
+    key.shadow.radius = 3; // PCF 软阴影半径：石块影子边缘柔和不死黑
     this.scene.add(key);
 
     const fill = new THREE.DirectionalLight(0x86d4ff, 1.15);

@@ -28,11 +28,14 @@ export const EJECTA = {
   countMin: 4,
   countMax: 280, // 与 MAX_FRAGMENTS 对齐：块数上限提高，单块才能真的变小
   countMeanSize: 0.0045, // 目标平均块径：压小后同样坑体积能拆出更多块，小坑也有一群碎石
-  poolMax: 840, // 飞行碎石 InstancedMesh 池（所有爆发共享，落地即腾位；≈3 次满爆发）
+  poolMax: 2400, // 飞行碎石 InstancedMesh 池：陨石长期环绕不落地，池要够大才不挤掉在飞的
   geomVariants: 4, // 碎石形状变体数：每套顶点扰动不同，避免所有块看起来一模一样
   // 飞行段视觉放大：土块本体很小（落地碎一点），但空中必须看得见"炸飞/环绕"，
   // 否则 2~3 像素的碎屑混在背景里等于隐形。落地时缩回真实尺寸，不影响搬运/修复。
   flightVisualScale: 4.5,
+  // 飞行态显示色向深泥土色混合的比例：飞行时压暗以便从地表背景上跳出来，
+  // 落地后恢复真实地表色（炸绿地飞出的土落地仍是绿的）。
+  flightColorContrast: 0.55,
   gravity: 3.4, // R/s²（旧基准），Ejecta 内部按星球半径/慢放系数换算
   drag: 0.018, // 基础低阻力：先稳定绕行，落地段由 Ejecta 渐进加大
   speedBase: 0.62, // 初速整体倍率 = base + gain·power
@@ -49,10 +52,9 @@ export const EJECTA = {
   rimMaxFrac: 0.95,
   orbitLift: 0.35, // 兼容旧字段：未带 orbitLane 的块仍用这个抬升高度
   // 环绕轨道高度（R）：距地表这一区间入轨，形成有厚度的碎片带。
-  // 抬到 0.42~0.68R 才会在镜头里明显脱离星球轮廓（之前 0.26~0.42 太贴地，
-  // 看起来像贴在球面爬，不像在太空环绕）。
-  orbitLaneMin: 0.34,
-  orbitLaneMax: 0.52,
+  // 跨度拉大 + 按块大小分级（大块内圈快、小块外圈慢），才有层次感。
+  orbitLaneMin: 0.30,
+  orbitLaneMax: 0.80,
   // 多层平行赤道的同心环带：每条轨道都是水平圆（圆心在自转轴上、半径各不同），
   // 但分在若干不同高度的环层里 —— 不再全部挤在赤道一个平面上。
   orbitLayers: 5, // 环层数（奇数：含赤道层，上下对称）
@@ -63,10 +65,10 @@ export const EJECTA = {
   ringPlaneK: 3.2, // 垂直刚度：软一点，碎片要飞一段才并轨，看得出是从炸点飞出来的
   ringPlaneDamp: 2.0, // 垂直阻尼
   // 水平同心圆条数（半径档位）：离散成几圈，从上方看是清晰的同心圆而不是一片糊带。
-  orbitRings: 4,
-  orbitRingJitter: 0.006, // 半径档位抖动（R）：避免看起来像刻度线
-  orbitDecayStart: 4.8, // 绕行约一圈后开始渐进加大阻力
-  orbitDecayRate: 0.13, // 每秒叠加的额外阻力
+  orbitRings: 6,
+  orbitRingJitter: 0.008, // 半径档位抖动（R）：避免看起来像刻度线
+  orbitDecayStart: 4.8, // 保留字段：陨石不再衰减落地，仅用于兼容
+  orbitDecayRate: 0, // 取消螺旋衰减：陨石持续环绕，不会越绕越低最后消失
   // 供需平衡：碎石在轨绕行，地上待搬碎片少时才放行落地，避免全部堆在地表排队。
   orbitHoldMin: 9, // 环绕块最短绕行时间（s）：飘久一点
   orbitHoldMax: 18, // 环绕块最长绕行时间（s）：随机错峰
@@ -74,7 +76,7 @@ export const EJECTA = {
   landInterval: 0.45, // 相邻两块落地的最小间隔（s）：只用于错帧，堆积由 landQueueMax 门控
   reorbitLift: 0.3, // 门控关闭时擦地碎石被抬回轨道的高度（R）
   reorbitSpeed: 1.03, // 重新入轨速度相对圆轨道的倍率（略高，防止立刻再坠）
-  hardCap: 32, // 硬上限：超过就强制落地，避免碎石永远挂天上
+  hardCap: Infinity, // 无硬上限：陨石飘到多远、飘多久都不会强制落地/消失
 
   /** 破坏度驱动：星球被挖得越空，天上环绕的碎石越多、绕得越久。 */
   damageFull: 3.2, // R³，当前缺失土方达到此值时破坏度视为 1（标定：约 4–6 次大爆炸）
@@ -92,12 +94,15 @@ export const EJECTA = {
   // 绕到远地点时速度自然变慢（开普勒第二定律），形成真实椭圆而不是匀速圆。
   // 只做「贴地的小椭圆」：e≤0.13，远地点最多 1.3 倍轨道半径（约 6.4 世界单位），
   // 恰好贴着星球外侧绕，不会飞出镜头。
-  orbitEccMax: 0.06, // 初速超出量：k∈1.02~1.06 → e∈0.04~0.12，远地点约 1.08~1.28 倍
-  orbitSettleTime: 3.0, // 入轨过渡时长（s）：先按真实弹道飞出去，再被引力捕获收进轨道
-  // 远轨软边界：半径超过 maxOrbitR·R 时叠加一个指向球心的回复加速度，
-  // 兜底防止任何轨道飘出可视范围（正常 e 下不会触发）。
-  maxOrbitR: 1.8,
-  orbitBoundK: 26,
+  orbitEccMax: 0.14, // 初速超出量：k∈1.04~1.14 → e∈0.08~0.30，远地点约 1.2~1.8 倍，椭圆明显
+  orbitSettleTime: 5.5, // 入轨过渡时长（s）：先自由纷飞 1.5s，再缓慢被引力收进各自轨道（不一刀切）
+  orbitFreeTime: 1.6, // 炸开后完全自由飞行的秒数：这段时间只受引力，石块朝各方向纷飞
+  orbitLockRadialDamp: 0.55, // 入轨完成时保留的径向速度比例衰减（0=全清成圆，1=完全保留椭圆）
+  orbitLockVerticalDamp: 0.25, // 垂直速度衰减：保留一点上下起伏，但不让轨道面乱飘
+  // 远轨兜底：只有异常轨道飞到极远处（40×R）才极缓拉回，正常椭圆远地点 ~2R
+  // 根本不会触发。陨石飘到多远都保持存在，不再因"飞出视野"被拉回/抹掉。
+  maxOrbitR: 40,
+  orbitBoundK: 6,
 };
 
 /**
@@ -228,12 +233,22 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
     const layerIdx = Math.min(layerN - 1, Math.floor(rng() * layerN));
     const layerT = layerN > 1 ? (layerIdx / (layerN - 1)) * 2 - 1 : 0;
     const orbitY = layerT * EJECTA.orbitLayerMax + (rng() - 0.5) * 2 * EJECTA.orbitLayerJitter;
-    // 水平半径也离散成几条，形成一圈圈同心圆。
+    // 轨道半径按块大小分级：大块（norm→1）内圈、小块（norm→0）外圈。
+    // 开普勒 v=√(μ/r)：内圈半径小速度快、外圈半径大速度慢，
+    // 于是「大小不一 → 绕行直径和速度都不一样」有真实物理依据，而不是纯随机。
+    // 再叠加离散档位（同心圆）和档内抖动，避免出现匀速刻度线。
     const ringN = Math.max(1, Math.round(EJECTA.orbitRings));
-    const rIdx = Math.min(ringN - 1, Math.floor(rng() * ringN));
+    // sizeRank：0=最大块走内圈，1=最小块走外圈（light 越大越轻）
+    const sizeRank = light;
+    const rIdx = Math.max(0, Math.min(ringN - 1, Math.floor(sizeRank * ringN + (rng() - 0.5) * 1.2)));
     const rT = ringN > 1 ? rIdx / (ringN - 1) : 0;
-    const orbitLane = EJECTA.orbitLaneMin + rT * (EJECTA.orbitLaneMax - EJECTA.orbitLaneMin)
-      + (rng() - 0.5) * 2 * EJECTA.orbitRingJitter;
+    const orbitLane = clamp(
+      EJECTA.orbitLaneMin + rT * (EJECTA.orbitLaneMax - EJECTA.orbitLaneMin)
+        + (rng() - 0.5) * 2 * EJECTA.orbitRingJitter,
+      EJECTA.orbitLaneMin * 0.5, EJECTA.orbitLaneMax * 1.05,
+    );
+    // 偏心率也随大小分级：大块近圆（e 小）、小块椭圆更扁（e 大），层次更明显。
+    const orbitK = 1 + (0.25 + 0.75 * light) * EJECTA.orbitEccMax;
     const vTan = willOrbit
       ? EJECTA.orbitTan * speedScale * (0.85 + rng() * 0.3)
       : (EJECTA.tanMin + EJECTA.tanLight * light) * speedScale * (0.2 + rng() * 1.6);
@@ -256,6 +271,7 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
       // 之后靠引力 + 环层弹簧逐步并轨，不会凭空出现在赤道上。
       orbitY,
       orbitLane,
+      orbitK,
       orbitSign,
       // 绕行时长纯随机（不按质量分级），落点由随机相位决定，铺满星球各地。
       orbitHold: EJECTA.orbitHoldMin + rng() * (EJECTA.orbitHoldMax - EJECTA.orbitHoldMin),

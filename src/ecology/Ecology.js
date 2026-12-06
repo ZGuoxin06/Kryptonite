@@ -134,6 +134,7 @@ const SAMPLE_DIRS = (() => {
   return out;
 })();
 
+
 /**
  * 生态演替：
  * - 星球完整度（完好地表占比，原始星球 = 100%）> 80% 时，在平整地面上自然长树；
@@ -317,7 +318,23 @@ export class Ecology {
     for (let i = 0; i < SAMPLE_DIRS.length; i++) {
       if (p.heightAt(SAMPLE_DIRS[i]) - this.baseHeights[i] > -ECO_DAMAGE_TOL) intact++;
     }
-    return intact / SAMPLE_DIRS.length;
+    const areaRatio = intact / SAMPLE_DIRS.length;
+
+    // 点状深坑补检：boom 默认笔刷 0.001 → 坑口半径只有 ~0.005rad，
+    // 192 个均匀采样点会全部落在坑外（实测坑心 −0.76、192 点差值全 0），
+    // 只看采样点会让爆炸的挖掘与回填在完整度上完全隐身。
+    // 直接扫高度场找最深缺口，折算成惩罚；2R 是「一击打穿半颗星」的量级。
+    let deepest = 0;
+    const h = p.heights;
+    const b = p.baseHeights;
+    if (h && b) {
+      for (let i = 0; i < h.length; i++) {
+        const d = b[i] - h[i];
+        if (d > deepest) deepest = d;
+      }
+    }
+    const depthRatio = 1 - Math.min(0.25, deepest / (2 * PLANET_RADIUS));
+    return Math.min(areaRatio, depthRatio);
   }
 
   /** 采样一遍原始高度场；星球还没就绪时返回 null，下次再采 */

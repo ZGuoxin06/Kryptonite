@@ -30,6 +30,7 @@ const _tangentVel = new THREE.Vector3();
 const _groundDir = new THREE.Vector3();
 const _up = new THREE.Vector3(0, 1, 0);
 const _placeNormal = new THREE.Vector3();
+const _planeNormal = new THREE.Vector3(0, 0, 1);
 const _blastDir = new THREE.Vector3();
 const _rollAxis = new THREE.Vector3();
 
@@ -46,12 +47,92 @@ export class Fragments {
     // 粘土碎块：三种带棱角的碎石几何 + 四档土色，尺寸在 spawn 时随机
     this.geos = [1, 2, 3, 4, 5].map((salt) => makeClayChunk(salt));
     this.mats = ['#b98a63', '#ad7d57', '#c4946e', '#a2764f'].map(
-      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, flatShading: true }),
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.04, flatShading: true }),
     );
     this.crust = null; // 地表碎石壳层：由 Ejecta 注入共享几何后初始化
     // 被炸出的土块颜色跟它原本所在的地表一致（草地绿/海洋蓝/冰盖白），
     // 这里按颜色缓存材质，避免每块土都新建一份 MeshStandardMaterial。
     this.colorMats = new Map();
+    this._initContactShadows();
+  }
+
+  /** 接触阴影：所有静止落地的石块脚下贴一个软暗圆片，一个 InstancedMesh 合批 */
+  _initContactShadows() {
+    // 程序化径向渐变贴图：中心不透明、边缘全透明
+    const size = 64;
+    const cv = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+    if (cv) {
+      cv.width = cv.height = size;
+      const ctx = cv.getContext('2d');
+      const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+      g.addColorStop(0, 'rgba(0,0,0,0.62)');
+      g.addColorStop(0.45, 'rgba(0,0,0,0.34)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      alphaMap: cv ? new THREE.CanvasTexture(cv) : null,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, this.max);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 2;
+    mesh.name = 'fragment-contact-shadows';
+    this.contactShadows = mesh;
+    this.group.add(mesh);
+    this._csM = new THREE.Matrix4();
+    this._csQ = new THREE.Quaternion();
+    this._csP = new THREE.Vector3();
+    this._csS = new THREE.Vector3();
+    this._csN = new THREE.Vector3();
+    this._csZero = new THREE.Matrix4().makeScale(0, 0, 0);
+  }
+
+  /** 每帧同步接触阴影到静止落地的石块脚下 */
+  _syncContactShadows() {
+    const mesh = this.contactShadows;
+    if (!mesh) return;
+    let n = 0;
+    for (const f of this.items) {
+      if (n >= this.max) break;
+      if (f.dead || !f.resting || f.phase === 'gather' || f.solid === false) {
+        mesh.setMatrixAt(n, this._csZero);
+        n += 1;
+        continue;
+      }
+      const d = f.dir;
+      const nrm = this._csN.copy(d);
+      if (this.planet && typeof this.planet.surfaceNormal === 'function') {
+        this.planet.surfaceNormal(d, nrm);
+      }
+      nrm.normalize();
+      // 贴片中心略低于石块底面，避免与石块穿插；沿法线抬起一丝防止 z-fighting
+      let floor = PLANET_RADIUS * 1.02;
+      if (this.planet && typeof this.planet.surfaceRadius === 'function') {
+        floor = this.planet.surfaceRadius(d);
+      }
+      this._csP.copy(d).multiplyScalar(floor + 0.004);
+      this._csQ.setFromUnitVectors(_planeNormal, nrm);
+      // 阴影范围略大于石块落地面积，越大的石块影子越大
+      const foot = Math.max(f.size, (f.mesh?.scale?.x ?? f.size) * 0.9);
+      const s = foot * 2.6;
+      this._csS.set(s, s, 1);
+      this._csM.compose(this._csP, this._csQ, this._csS);
+      mesh.setMatrixAt(n, this._csM);
+      n += 1;
+    }
+    // 剩余槽位清零
+    for (; n < this.max; n += 1) mesh.setMatrixAt(n, this._csZero);
+    mesh.instanceMatrix.needsUpdate = true;
   }
 
   matFor(color) {
@@ -59,7 +140,7 @@ export class Fragments {
     const hex = typeof color.getHex === 'function' ? color.getHex() : color;
     let mat = this.colorMats.get(hex);
     if (!mat) {
-      mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.92, metalness: 0, flatShading: true });
+      mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.42, metalness: 0.04, flatShading: true });
       this.colorMats.set(hex, mat);
     }
     return mat;
@@ -316,6 +397,8 @@ export class Fragments {
         this.geos[(Math.random() * this.geos.length) | 0],
         this.mats[(Math.random() * this.mats.length) | 0],
       );
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       mesh.scale.set(
         size * (0.82 + Math.random() * 0.5),
         size * (0.6 + Math.random() * 0.5),
@@ -650,6 +733,9 @@ export class Fragments {
       }
     }
 
+    // 接触阴影跟随静止落地的石块（每帧全量重写槽位，items 重排也不受影响）
+    this._syncContactShadows();
+
     this.items = this.items.filter((f) => {
       if (f.dead) {
         this.group.remove(f.mesh);
@@ -688,6 +774,8 @@ export class Fragments {
     if (this.items.length >= this.max) return null;
     const d = dir.clone().normalize();
     const mesh = new THREE.Mesh(geometry || this.geos[0], material || this.mats[0]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     if (scale) mesh.scale.copy(scale);
     else mesh.scale.set(size, size * 0.8, size);
 

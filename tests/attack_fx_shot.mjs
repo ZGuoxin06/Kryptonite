@@ -35,7 +35,7 @@ try {
   const info = await page.evaluate(`(() => {
     const g = window.__game;
     const a = g.fx && g.fx.attack;
-    return { hasGame: !!g, hasAttack: !!a, missiles: a ? a.missiles.length : 0, waves: a ? a.waves.length : 0, palms: a ? a.palms.length : 0 };
+    return { hasGame: !!g, hasAttack: !!a, missiles: a ? a.missiles.length : 0, fists: a ? a.fists.length : 0, waves: a ? a.waves.length : 0, palms: a ? a.palms.length : 0 };
   })()`);
   console.log('INIT', JSON.stringify(info));
 
@@ -61,6 +61,7 @@ try {
         const a = window.__game.fx.attack;
         return {
           missiles: a.missiles.filter(m => m.active).length,
+          fists: (a.fists || []).filter(s => s.active).length,
           waves: a.waves.filter(w => w.active).length,
           palms: a.palms.filter(p => p.active).length,
         };

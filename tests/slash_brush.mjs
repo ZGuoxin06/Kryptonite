@@ -38,7 +38,7 @@ async function castAndMeasure(brush) {
     await new Promise(r=>setTimeout(r,90));
     const w = g.fx.attack.waves.find(x=>x.active);
     const snap = w ? { size:w.size, sweep:w.sweep, scaleX:w.mesh.scale.x } : null;
-    await new Promise(r=>setTimeout(r,700)); // 等命中帧结算
+    await new Promise(r=>setTimeout(r,1600)); // headless 帧节流会拉长命中间隔，留足窗口
     return { snap, impacts: window.__slashQ.impacts };
   })()`);
 }

@@ -937,9 +937,9 @@ transfer(from, to, n) -> boolean   // 余额不足返回 false；禁止单边增
 // build_free：farm / house / river 落成不扣粘土，纯视觉增长；build(n) 保留但 deprecated
   </div>
   <div class="spec"><span class="cap">D · PLANET / CHUNK</span>
-网格：SphereGeometry(R=1, SEGMENTS=180, RINGS=120)；COLS=181, ROWS=121；顶点 21,901
-chunk：12°；CHUNK_X=30, CHUNK_Y=15；每 chunk 6×8 格；块大小 (8+1)×(6+1)×3 = 189 floats
-高度：heights: Float32Array(21901)，clamp [-0.10, +0.50] R
+网格：SphereGeometry(R=PLANET_RADIUS, SEGMENTS=600, RINGS=360)；COLS=601, ROWS=361；顶点 216,961；面数 430,800（原 180×120 的 10.05 倍）
+chunk：12°；CHUNK_X=30, CHUNK_Y=15；每 chunk 20×24 格；块大小 (24+1)×(20+1)×3 = 1575 floats
+高度：heights: Float32Array(216961)，clamp [MIN_HEIGHT, +∞) R（下限 -(R-0.06)，上限已移除）
 
 Planet.deform(dirLocal: Vec3, angle: rad, amount: R)   // cos² 衰减；标脏 chunk 及邻居，跨经度缝补脏
 Planet.flashAt(dirLocal: Vec3, strength: 0–0.45)      // 打击泛白：贴合顶点高度放置，linear 衰减（SHEAR.flashDecay=0.55s）
@@ -1112,7 +1112,7 @@ AUDIT   全链路（真实点击/键盘）：start / stack3 / dig2 / 拳 / 斩 /
   <table>
     <thead><tr><th style="width:190px">原文档</th><th style="width:260px">代码 / 现状</th><th>本版处理</th></tr></thead>
     <tbody>
-      <tr><td>2.1 “顶点 ≤ 3k”</td><td>SphereGeometry(180×120) = 21,901 顶点</td><td>按真实网格修订；LOD 降采样列为闭环期优化</td></tr>
+      <tr><td>2.1 “顶点 ≤ 3k”</td><td>SphereGeometry(600×360) = 216,961 顶点 / 430,800 三角形</td><td>按真实网格修订；细分后 GPU 面数提高一个量级，Worker 增量重建保持 p95 ≤ 0.1ms</td></tr>
       <tr><td>6.1 “隐式场 + Marching Cubes”</td><td>实际为球面高度场 + 位移网格，无 MC</td><td>技术方案改写为高度场；独立土块 / MC 不进 48h</td></tr>
       <tr><td>6.4 逐项合计 18 d，7.2 写 15 d</td><td>不一致</td><td>7.2 改 18 d 串行基线，并单列 48h 冲刺；标 D3 待确认</td></tr>
       <tr><td>1.2 镜头 0.6–4.0R</td><td>代码 CAM_MIN 1.9 / CAM_MAX 7.0</td><td>48h 以代码为准；D7 待确认</td></tr>

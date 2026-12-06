@@ -12,7 +12,7 @@
  * 尺寸随 power 缩放。对外只暴露 impact({skill,dir,power}) / update(dt) / clear()。
  */
 import * as THREE from 'three';
-import { PLANET_RADIUS, RIVER, WORLD_SCALE } from '../core/config.js';
+import { PLANET_RADIUS, RIVER, WORLD_SCALE, visualScaleFromBrush } from '../core/config.js';
 import { AttackFx } from './AttackFx.js';
 
 const TAU = Math.PI * 2;
@@ -513,8 +513,8 @@ export class ImpactFx {
     this.rimRockGeo = new THREE.IcosahedronGeometry(1, 0);
     this.rimRockMat = new THREE.MeshStandardMaterial({
       color: 0x6f4830,
-      roughness: 0.96,
-      metalness: 0,
+      roughness: 0.42,
+      metalness: 0.04,
       flatShading: true,
     });
     this.rimRocks = [];
@@ -1680,19 +1680,21 @@ export class ImpactFx {
     const d = dir.clone().normalize();
     const p = clamp(power, 0.3, 1);
     const boost = clamp(Number(fxBoost) || 1, 0.7, 3);
-    const rs = clamp(radiusScale, 0.6, 2.6); // 笔刷倍率：剑气宽度跟着笔刷走
+    // 笔刷倍率 → 视觉尺寸：四招武器本体统一随笔刷/力感缩放（不再只剑气接）。
+    // boost 也编进尺寸：高评级 C→SSS 除了更亮更猛，拳头/手掌/激光本身也更大。
+    const vs = visualScaleFromBrush(radiusScale) * (0.82 + 0.18 * boost); // 武器本体用
     if (skill === 'boom') {
-      this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost), onHit });
+      this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost), size: vs, onHit });
     } else if (skill === 'laser') {
-      this.attack.laser({ dir: d, power: p, boost, onHit });
+      this.attack.laser({ dir: d, power: p, boost, size: vs, onHit });
     } else if (skill === 'slash') {
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
       if (axis.lengthSq() < 1e-4) axis.set(1, 0, 0);
       axis.normalize();
-      this.attack.swordWave({ dir: d, power: p, size: rs, boost, charge, axis: axis.clone(), onHit });
+      this.attack.swordWave({ dir: d, power: p, size: vs, boost, charge, axis: axis.clone(), onHit });
     } else if (skill === 'punch') {
       // 一记具象拳头砸向落点，命中帧回调 onHit 结算破坏（时序与旧导弹一致）
-      this.attack.fist({ dir: d, power: p, boost: Math.min(1.8, boost), onHit });
+      this.attack.fist({ dir: d, power: p, boost: Math.min(1.8, boost), size: vs, onHit });
     } else {
       // 非三招式没有飞行实体，直接结算，避免破坏丢失
       onHit();
@@ -1712,9 +1714,11 @@ export class ImpactFx {
   _impactVisual({ skill, dir, power = 1, kind = 'minion', radiusScale = 1, grade = 'C', fxBoost = 1, force, charge = 0, axis = null, spawnAttack = true }) {
     const p = clamp(power, 0.3, 1);
     const d = dir.clone().normalize();
-    // 笔刷倍率：贴片/碎石范围随笔刷放大，和真实坑口对齐；限幅避免极端笔刷把特效铺满整球
-    const rs = clamp(radiusScale, 0.6, 2.6);
-    // 力感倍率：技能侧已把笔刷算进 rs，这里只负责“猛不猛”（粒子数/亮度/形状大小）
+    // 视觉尺寸倍率：贴片/冲击/火光/碎屑与武器本体共用同一条映射，
+    // 和真实坑口同源 —— 爆炸点状笔刷(0.001)会得到小一圈的命中特效，
+    // 大笔刷则整体放大，不再出现“针眼坑配大爆炸”的错位。
+    const vs = visualScaleFromBrush(radiusScale) * (0.85 + 0.15 * clamp(Number(fxBoost) || 1, 0.7, 3));
+    // 力感倍率：负责“猛不猛”（粒子数/亮度），尺寸已并入 vs
     const boost = clamp(Number(fxBoost) || 1, 0.7, 3);
     const gradeId = String(grade || 'C');
     const fierce = gradeId === 'SS' || gradeId === 'SSS';
@@ -1765,32 +1769,33 @@ export class ImpactFx {
     const rnd = this.rng;
 
     if (skill === 'boom') {
-      // 注意：deform 的坑半径是常量（radius 0.4 × 2.8 ≈ 1.12 rad），只有深度随
-      // power 变。所以焦痕/坑缘贴片尺寸基本固定，别再乘 s，否则坑缘对不上。
-      this._addDecal(this.mats.scorch, g, d, 0.5 * rs, { lift: 0.005, rings: 13, segs: 42, roll: rnd() * TAU });
+      // 贴片/火光/碎屑全部接 vs：点状笔刷(0.001)只留小焦痕+小火花，
+      // 与针眼坑口同源；手动调大笔刷后这里同步放大，不再“显示中等、实际针眼”。
+      this._addDecal(this.mats.scorch, g, d, 0.5 * vs, { lift: 0.005, rings: 13, segs: 42, roll: rnd() * TAU });
       // 坑缘/坑心用低分段贴片：多边形边缘才像被砸出的棱角断面
-      this._addDecal(this.mats.rim, g, d, 0.78 * rs, { lift: 0.008, roll: rnd() * TAU, rings: 4, segs: 16 });
-      this._addDecal(this.mats.pit, g, d, 0.22 * rs, { lift: 0.011, rings: 3, segs: 12 });
-      this._spawnRimRocks(d, 0.34 * rs, 12, 1.2);
-      // 裂纹要从坑内一直爬到坑缘外，末端由贴图自带淡出。
-      // 叠 3 张就够；4 张以上会在坑心叠出“墨团树根”，显得假。
-      // cap 最大 0.64：再大裂纹就会爬出坑沿，变成玻璃上的划痕。
+      this._addDecal(this.mats.rim, g, d, 0.78 * vs, { lift: 0.008, roll: rnd() * TAU, rings: 4, segs: 16 });
+      this._addDecal(this.mats.pit, g, d, 0.22 * vs, { lift: 0.011, rings: 3, segs: 12 });
+      // 坑缘岩石是留在坑边的静态装饰，不再大量抛向空中冒充"炸飞的石头"。
+      this._spawnRimRocks(d, 0.2 * vs, 4, 0.9 * Math.min(1.2, vs));
+      // 裂纹长度随 vs：小笔刷裂纹只在坑口附近，大笔刷才往外爬
       const cracks = [
         [0.64, 0.15],
         [0.48, 0.62],
         [0.34, 0.4],
       ];
       for (const [cap, ph] of cracks) {
-        this._addDecal(this.mats.cracks[(rnd() * 3) | 0], g, d, cap + (rnd() - 0.5) * 0.04, {
+        this._addDecal(this.mats.cracks[(rnd() * 3) | 0], g, d, Math.min(0.64, cap * vs) + (rnd() - 0.5) * 0.04, {
           lift: 0.014,
           roll: ph * TAU + rnd() * 0.4,
           rings: 8,
           segs: 30,
         });
       }
-      const S = (0.42 + 0.22 * p) * Math.min(1.6, boost);
-      this._spawnDebris(d, 0.34, Math.round((36 + 34 * p) * boost), 1.2 * Math.min(1.8, boost));
-      this._spawnDust(d, 0.3, Math.round((5 + 3 * p) * boost), 1.15, 0xc9a279);
+      const S = (0.42 + 0.22 * p) * Math.min(1.6, boost) * vs;
+      // 假碎石只留极少量当冲击尘屑——飞出去的石头主体交给 Ejecta 的真实实体块，
+      // 否则玩家看到满屏粒子碎石、却找不到一块真正从地表剥离的实体。
+      this._spawnDebris(d, 0.2 * vs, Math.round((5 + 4 * p) * boost), 0.9 * Math.min(1.4, boost));
+      this._spawnDust(d, 0.3 * vs, Math.round((5 + 3 * p) * boost), 1.15 * Math.min(1.5, vs), 0xc9a279);
       // —— 火光：白热火球 + 橙红外壳 + 侧向火舌 + 面向镜头的爆闪 + 火星 + 双层冲击环 ——
       this._spawnFire(d, h, S, 'core');
       this._spawnFire(d, h, S, 'shell');
@@ -1798,30 +1803,30 @@ export class ImpactFx {
         const sd = randomDirAround(d, 0.2, this.rng, this._v2, this._t1, this._t2);
         this._spawnFire(sd, this._sampleH(g, sd), S * 0.62, 'shell');
       }
-      this._spawnGlow(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost));
+      this._spawnGlow(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost) * vs);
       this._spawnEmbers(d, Math.round((120 + 90 * p) * boost), p, h);
-      this._spawnFlash(d, h, (0.36 + 0.24 * p) * Math.min(1.7, boost));
-      this._spawnWave(d, h, (0.34 + 0.1 * p) * Math.min(1.8, boost), 0.22, 1.0, 0xfff1c8);
-      this._spawnWave(d, h, (0.65 + 0.22 * p) * Math.min(1.8, boost), 0.55, 1.0, 0xff7a2a);
+      this._spawnFlash(d, h, (0.36 + 0.24 * p) * Math.min(1.7, boost) * vs);
+      this._spawnWave(d, h, (0.34 + 0.1 * p) * Math.min(1.8, boost) * vs, 0.22, 1.0, 0xfff1c8);
+      this._spawnWave(d, h, (0.65 + 0.22 * p) * Math.min(1.8, boost) * vs, 0.55, 1.0, 0xff7a2a);
       // 立体冲击壳：爆炸有“体积”，高评级再叠一层白热壳
-      this._spawnShell(d, h, (0.5 + 0.22 * p) * Math.min(1.5, boost), 0xffb877, 0.5);
-      this._spawnSpokes(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost), 0xffd2a0, 0.7);
-      this._spawnFireLight(d, h, (0.7 + 0.6 * p) * Math.min(1.7, boost));
-      this._flashScreen(Math.min(1, p * boost));
+      this._spawnShell(d, h, (0.5 + 0.22 * p) * Math.min(1.5, boost) * vs, 0xffb877, 0.5);
+      this._spawnSpokes(d, h, (0.45 + 0.25 * p) * Math.min(1.7, boost) * vs, 0xffd2a0, 0.7);
+      this._spawnFireLight(d, h, (0.7 + 0.6 * p) * Math.min(1.7, boost) * vs);
+      this._flashScreen(Math.min(1, p * boost * Math.min(1, vs + 0.4)));
       // 具象化掌击：如来神掌从天而降，拍在同一个落点（飞行段已生成）
-      if (spawnAttack) this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost) });
+      if (spawnAttack) this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost), size: vs });
     } else if (skill === 'laser') {
       // 一阳指：入射孔 + 背面穿出孔，光束已在飞行段生成，这里只补命中爆点
       const exit = d.clone().negate();
-      const cap = 0.18 * rs;
+      const cap = 0.18 * vs;
       this._addDecal(this.mats.pit, g, d, cap, { lift: 0.011, rings: 3, segs: 12 });
       this._addDecal(this.mats.scorch, g, d, cap * 1.5, { lift: 0.005, roll: rnd() * TAU, rings: 7, segs: 22 });
       this._addDecal(this.mats.pit, g, exit, cap * 0.85, { lift: 0.011, rings: 3, segs: 12 });
       this._addDecal(this.mats.scorch, g, exit, cap * 1.25, { lift: 0.005, roll: rnd() * TAU, rings: 6, segs: 18 });
-      this._spawnSpokes(d, h, (0.34 + 0.2 * p) * Math.min(1.8, boost), 0x9ff0ff, 0.9);
-      this._spawnFlash(d, h, (0.3 + 0.18 * p) * Math.min(1.7, boost));
-      this._spawnWave(d, h, (0.22 + 0.12 * p) * Math.min(1.8, boost), 0.22, 0.5, 0xb9f4ff);
-      this._spawnDebris(d, 0.12, Math.round((8 + 10 * p) * boost), 0.95);
+      this._spawnSpokes(d, h, (0.34 + 0.2 * p) * Math.min(1.8, boost) * vs, 0x9ff0ff, 0.9);
+      this._spawnFlash(d, h, (0.3 + 0.18 * p) * Math.min(1.7, boost) * vs);
+      this._spawnWave(d, h, (0.22 + 0.12 * p) * Math.min(1.8, boost) * vs, 0.22, 0.5, 0xb9f4ff);
+      this._spawnDebris(d, 0.12 * vs, Math.round((8 + 10 * p) * boost), 0.95);
       this._spawnEmbers(d, Math.round((14 + 18 * p) * boost), p, h);
       // 背面穿出：偏暖的一小蓬火花，说明真的打穿了
       this._spawnFlash(exit, this._sampleH(g, exit), (0.18 + 0.12 * p) * Math.min(1.5, boost));
@@ -1837,7 +1842,7 @@ export class ImpactFx {
       for (let i = -4; i <= 4; i += 1) {
         const q = new THREE.Quaternion().setFromAxisAngle(axis, i * 0.043);
         const sd = d.clone().applyQuaternion(q).normalize();
-        this._addDecal(this.mats.scorch, g, sd, (0.1 + 0.03 * p) * rs, {
+        this._addDecal(this.mats.scorch, g, sd, (0.1 + 0.03 * p) * vs, {
           lift: 0.005,
           roll: rnd() * TAU,
           stretch: 2.6,
@@ -1845,27 +1850,27 @@ export class ImpactFx {
           segs: 28,
         });
         if (i % 2 === 0) {
-          this._addDecal(this.mats.cracks[(rnd() * 3) | 0], g, sd, (0.24 + 0.12 * p) * rs, {
+          this._addDecal(this.mats.cracks[(rnd() * 3) | 0], g, sd, (0.24 + 0.12 * p) * vs, {
             lift: 0.012,
             roll: rnd() * TAU,
           });
         }
       }
       // 具象化刀光：双弧顺着刀痕方向撕开，高评级多一道白刃残影
-      const arcSize = (0.24 + 0.14 * p) * Math.min(2.2, boost);
+      const arcSize = (0.24 + 0.14 * p) * Math.min(2.2, boost) * vs;
       this._spawnArc(d, axis, h, arcSize, fierce ? 0xff5e7a : 0xe6f7ff, { peak: 0.95, life: 0.3, to: 1.3 });
       this._spawnArc(d, axis, h, arcSize * 0.86, 0x7fd4ff, { flip: true, peak: 0.7, life: 0.42, from: 0.45, to: 1.5 });
       if (fierce) {
         this._spawnArc(d, axis, h, arcSize * 1.15, 0xffffff, { peak: 0.9, life: 0.22, from: 0.8, to: 1.05 });
       }
-      this._spawnDebris(d, 0.16, Math.round((7 + 6 * p) * boost), 0.85 * Math.min(1.6, boost));
-      this._spawnDust(d, 0.18, 2, 0.8, 0xbfa07d);
-      this._spawnRimRocks(d, 0.14 * rs, Math.round(5 * boost), 0.7);
+      this._spawnDebris(d, 0.16 * vs, Math.round((7 + 6 * p) * boost), 0.85 * Math.min(1.6, boost));
+      this._spawnDust(d, 0.18 * vs, 2, 0.8 * Math.min(1.5, vs), 0xbfa07d);
+      this._spawnRimRocks(d, 0.14 * vs, Math.round(5 * boost), 0.7);
       this._spawnEmbers(d, Math.round((18 + 22 * p) * boost), p, h);
-      this._spawnFlash(d, h, (0.2 + 0.12 * p) * Math.min(1.7, boost));
-      this._spawnWave(d, h, (0.16 + 0.08 * p) * Math.min(1.8, boost), 0.24, 0.5, 0xbfe9ff);
+      this._spawnFlash(d, h, (0.2 + 0.12 * p) * Math.min(1.7, boost) * vs);
+      this._spawnWave(d, h, (0.16 + 0.08 * p) * Math.min(1.8, boost) * vs, 0.24, 0.5, 0xbfe9ff);
       // 具象化斩击：一道半月剑气贴着刀痕横扫过去（蓄力越满越宽越亮）
-      if (spawnAttack) this.attack.swordWave({ dir: d, power: p, size: rs, boost, charge, axis: axis.clone() });
+      if (spawnAttack) this.attack.swordWave({ dir: d, power: p, size: vs, boost, charge, axis: axis.clone() });
     } else if (skill === 'mold') {
       // 手机「捏/堆」：只给土屑与柔和小环，不铺焦痕（这不是破坏）
       this._spawnDust(d, 0.08, 2, 0.45, 0xbfa07d);
@@ -1874,39 +1879,39 @@ export class ImpactFx {
       this._spawnSpokes(d, h, 0.16 * boost, 0x9fd8a8, 0.5);
     } else if (skill === 'dig') {
       // 右键挖土：浅坑 + 土屑 + 小环，和三种技能是同一套视觉语言
-      this._addDecal(this.mats.pit, g, d, 0.1 * rs, { lift: 0.009, rings: 3, segs: 12 });
-      this._addDecal(this.mats.scorch, g, d, 0.14 * rs, { lift: 0.005, rings: 6, segs: 20, roll: rnd() * TAU });
-      this._spawnDebris(d, 0.1, 4, 0.6);
-      this._spawnDust(d, 0.09, 2, 0.5, 0xc9a279);
-      this._spawnWave(d, h, 0.11 * rs, 0.22, 0.4, 0xd8b891);
+      this._addDecal(this.mats.pit, g, d, 0.1 * vs, { lift: 0.009, rings: 3, segs: 12 });
+      this._addDecal(this.mats.scorch, g, d, 0.14 * vs, { lift: 0.005, rings: 6, segs: 20, roll: rnd() * TAU });
+      this._spawnDebris(d, 0.1 * vs, 4, 0.6);
+      this._spawnDust(d, 0.09 * vs, 2, 0.5, 0xc9a279);
+      this._spawnWave(d, h, 0.11 * vs, 0.22, 0.4, 0xd8b891);
     } else {
       // punch：deform reach 与坑半径随笔刷放大
-      this._addDecal(this.mats.scorch, g, d, 0.28 * rs, { lift: 0.005, roll: rnd() * TAU });
-      this._addDecal(this.mats.pit, g, d, 0.12 * rs, { lift: 0.009, rings: 3, segs: 12 });
-      this._spawnRimRocks(d, 0.19 * rs, 6, 0.8);
+      this._addDecal(this.mats.scorch, g, d, 0.28 * vs, { lift: 0.005, roll: rnd() * TAU });
+      this._addDecal(this.mats.pit, g, d, 0.12 * vs, { lift: 0.009, rings: 3, segs: 12 });
+      this._spawnRimRocks(d, 0.19 * vs, 6, 0.8);
       const cracks = [
         [0.42, 0.2],
         [0.32, 0.66],
         [0.24, 0.9],
       ];
       for (const [cap, ph] of cracks) {
-        this._addDecal(this.mats.cracks[(rnd() * 3) | 0], g, d, cap * rs, {
+        this._addDecal(this.mats.cracks[(rnd() * 3) | 0], g, d, cap * vs, {
           lift: 0.012,
           roll: ph * TAU + rnd() * 0.4,
           rings: 8,
           segs: 28,
         });
       }
-      this._spawnDebris(d, 0.15, Math.round((10 + 12 * p) * boost), 0.85 * Math.min(1.6, boost));
-      this._spawnDust(d, 0.14, 2, 0.62, 0xc9a279);
-      this._spawnFlash(d, h, (0.22 + 0.14 * p) * Math.min(1.7, boost));
-      this._spawnWave(d, h, (0.24 + 0.08 * p) * Math.min(1.8, boost), 0.26, 0.55, 0xffe0b0);
+      this._spawnDebris(d, 0.15 * vs, Math.round((10 + 12 * p) * boost), 0.85 * Math.min(1.6, boost));
+      this._spawnDust(d, 0.14 * vs, 2, 0.62 * Math.min(1.5, vs), 0xc9a279);
+      this._spawnFlash(d, h, (0.22 + 0.14 * p) * Math.min(1.7, boost) * vs);
+      this._spawnWave(d, h, (0.24 + 0.08 * p) * Math.min(1.8, boost) * vs, 0.26, 0.55, 0xffe0b0);
       // 具象化拳击：星芒冲击刺 + 双层同心环，高评级再加一圈亮刺
-      this._spawnSpokes(d, h, (0.3 + 0.16 * p) * Math.min(2, boost), fierce ? 0xff9a5e : 0xffe0b0, 0.8);
-      if (fierce) this._spawnSpokes(d, h, 0.24 + 0.1 * p, 0xffffff, 0.6);
-      this._spawnWave(d, h, (0.12 + 0.05 * p) * boost, 0.18, 0.7, 0xffffff);
+      this._spawnSpokes(d, h, (0.3 + 0.16 * p) * Math.min(2, boost) * vs, fierce ? 0xff9a5e : 0xffe0b0, 0.8);
+      if (fierce) this._spawnSpokes(d, h, (0.24 + 0.1 * p) * vs, 0xffffff, 0.6);
+      this._spawnWave(d, h, (0.12 + 0.05 * p) * boost * vs, 0.18, 0.7, 0xffffff);
       // 具象化拳击：无飞行回调的旧路径补一记拳头（正常走两阶段时 spawnAttack=false）
-      if (spawnAttack) this.attack.fist({ dir: d, power: p, boost: Math.min(1.8, boost) });
+      if (spawnAttack) this.attack.fist({ dir: d, power: p, boost: Math.min(1.8, boost), size: vs });
     }
 
     this._grid = null;

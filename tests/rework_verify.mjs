@@ -58,7 +58,8 @@ const trench = await page.evaluate(`(async()=>{
   }
   const before = g.planet.heights[center], craters0 = g.craters.length;
   g.cast('slash', dir, 1, true, { grade:'SSS', force:1, gesture:true });
-  await new Promise(r=>setTimeout(r,900));
+  // headless 帧节流会拉长武器飞行 + 命中帧，留足窗口避免误判成「没挖出沟」
+  await new Promise(r=>setTimeout(r,2400));
   return { dug: before-g.planet.heights[center], newCraters: g.craters.length-craters0 };
 })()`);
 check('斩击挖出深沟', trench.dug > 0.4, JSON.stringify(trench));

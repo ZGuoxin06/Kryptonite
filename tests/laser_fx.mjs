@@ -81,8 +81,12 @@ check('有「激光在飞、还没破坏」的帧', flying.length > 0, `frames=$
 check('起手到命中确有延迟', firstHit - out.castT > 60, `cast=${out.castT} hit=${firstHit}`);
 const earlyDamage = out.samples.filter((s) => s.t < firstHit - 20 && (s.hitIn < -0.001 || s.hitOut < -0.001));
 check('破坏不早于命中帧', earlyDamage.length === 0, `early=${earlyDamage.length}`);
+// 球心下限 = -(PLANET_RADIUS - 0.06) = -3.99；两端都挖到这个下限才算真正贯通
+const CORE_FLOOR = -3.99;
 check('入射侧被击穿', out.hIn1 < out.hIn0 - 0.05, `${out.hIn0.toFixed(3)} → ${out.hIn1.toFixed(3)}`);
 check('背面的出射孔也被击穿', out.hOut1 < out.hOut0 - 0.05, `${out.hOut0.toFixed(3)} → ${out.hOut1.toFixed(3)}`);
+check('入射孔挖到球心（真正贯通）', out.hIn1 <= CORE_FLOOR + 0.02, `hIn=${out.hIn1.toFixed(3)} floor=${CORE_FLOOR}`);
+check('出射孔挖到球心（两端相接）', out.hOut1 <= CORE_FLOOR + 0.02, `hOut=${out.hOut1.toFixed(3)} floor=${CORE_FLOOR}`);
 check('坑在命中帧才出现', out.samples.some((s) => s.t >= firstHit && s.hitIn < -0.05));
 check('结算队列清空', out.samples[out.samples.length - 1].pending === 0);
 check('音效层已挂载', out.audio);

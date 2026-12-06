@@ -56,3 +56,4 @@ if (errs.length) {
   process.exit(1);
 }
 console.log('NO RUNTIME ERRORS');
+process.exit(0);

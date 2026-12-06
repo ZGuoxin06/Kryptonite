@@ -99,15 +99,15 @@ export class SkillSystem {
     let slashSpan = 4 * 0.043; // 沟壑半跨度，slash 分支会按实际采样更新
 
     if (skill === 'laser') {
-      // 一阳指：前后各挖一个几乎打通球心的细孔，视觉上是一条贯穿星球的光路
-      // 网格角分辨率约 π/RINGS；手机手势的细笔刷小于该值时会一个顶点都采样不到，只剩特效
-      const carve = Math.max(radius, (Math.PI / RINGS) * 1.15);
+      // 一阳指：从入射点一路挖到球心，出射点同样挖到球心 —— 两端坑底在球心相接，
+      // 形成真正贯通的隧道。深度给足到下限，由 deform 的 MIN_HEIGHT 截断在球心附近，
+      // 这样任何力度都能打穿；力度/笔感只改洞口大小，不再让"打不穿"发生。
       const exit = d.clone().negate();
-      const hole = cfg.depth * depthScale * strike.depth * p;
-      this.planet.deform(d, carve, -hole);
-      this.planet.deform(exit, carve, -hole);
-      this.craters.push({ dir: d.clone(), radius: carve, depth: hole });
-      this.craters.push({ dir: exit, radius: carve, depth: hole });
+      const through = depthScale * cfg.depth * strike.depth; // ≥ 球心，余量交给下限截断
+      this.planet.deform(d, radius, -through);
+      this.planet.deform(exit, radius, -through);
+      this.craters.push({ dir: d.clone(), radius, depth: through });
+      this.craters.push({ dir: exit, radius, depth: through });
       this.planet.flashAt(exit, Math.min(1, 0.2 + 0.4 * p));
     } else if (skill === 'slash') {
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
