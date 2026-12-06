@@ -100,12 +100,14 @@ export class SkillSystem {
 
     if (skill === 'laser') {
       // 一阳指：前后各挖一个几乎打通球心的细孔，视觉上是一条贯穿星球的光路
+      // 网格角分辨率约 π/RINGS；手机手势的细笔刷小于该值时会一个顶点都采样不到，只剩特效
+      const carve = Math.max(radius, (Math.PI / RINGS) * 1.15);
       const exit = d.clone().negate();
       const hole = cfg.depth * depthScale * strike.depth * p;
-      this.planet.deform(d, radius, -hole);
-      this.planet.deform(exit, radius, -hole);
-      this.craters.push({ dir: d.clone(), radius, depth: hole });
-      this.craters.push({ dir: exit, radius, depth: hole });
+      this.planet.deform(d, carve, -hole);
+      this.planet.deform(exit, carve, -hole);
+      this.craters.push({ dir: d.clone(), radius: carve, depth: hole });
+      this.craters.push({ dir: exit, radius: carve, depth: hole });
       this.planet.flashAt(exit, Math.min(1, 0.2 + 0.4 * p));
     } else if (skill === 'slash') {
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
