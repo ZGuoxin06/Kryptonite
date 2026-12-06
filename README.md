@@ -52,7 +52,7 @@ node server.mjs 5173
 
 ### 桌面游戏
 
-- 已有构建：双击 `dist\Kryptonite\Kryptonite.exe`
+- 已有构建：双击 `dist\Kryptonite\Kryptonite.exe`，或直接双击根目录的 `启动桌面版.bat`
 - 从源码运行：先 `cd desktop-pet && npm install`，回到根目录执行 `npm run desktop`
 - 重新打包：`npm run dist`（需要 electron-builder）
 
