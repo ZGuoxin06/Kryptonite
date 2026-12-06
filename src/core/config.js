@@ -129,8 +129,9 @@ export const SKILLS = {
   slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.125, depth: 0.34, impulse: 0.9 },
   // 爆炸默认走点状笔刷 0.001（不受全局 0.09 影响），手动调过滑块后改听滑块
   boom: { label: '爆炸', cooldown: 0.1, clayCost: 40, fragments: 30, radius: 0.4, depth: 0.26, impulse: 2.6, brush: 0.001 },
-  // 一阳指：细如指尖的贯穿激光，前后各打穿一个孔
-  laser: { label: '一阳指', cooldown: 0.18, clayCost: 26, fragments: 10, radius: 0.035, depth: 0.42, impulse: 1.4, brush: 0.012 },
+  // 一阳指：指尖粗细的贯穿光束。默认笔刷 0.045（约为基准的一半，仍是一阳指的"细"），
+  // 半径 0.085 + 笔刷倍率给出看得见的穿孔；命中时直接挖到球心，前后两端真正打通。
+  laser: { label: '一阳指', cooldown: 0.18, clayCost: 26, fragments: 14, radius: 0.085, depth: 1, impulse: 1.4, brush: 0.045 },
 };
 
 /**

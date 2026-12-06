@@ -513,8 +513,8 @@ export class ImpactFx {
     this.rimRockGeo = new THREE.IcosahedronGeometry(1, 0);
     this.rimRockMat = new THREE.MeshStandardMaterial({
       color: 0x6f4830,
-      roughness: 0.96,
-      metalness: 0,
+      roughness: 0.42,
+      metalness: 0.04,
       flatShading: true,
     });
     this.rimRocks = [];
@@ -1775,7 +1775,8 @@ export class ImpactFx {
       // 坑缘/坑心用低分段贴片：多边形边缘才像被砸出的棱角断面
       this._addDecal(this.mats.rim, g, d, 0.78 * vs, { lift: 0.008, roll: rnd() * TAU, rings: 4, segs: 16 });
       this._addDecal(this.mats.pit, g, d, 0.22 * vs, { lift: 0.011, rings: 3, segs: 12 });
-      this._spawnRimRocks(d, 0.34 * vs, 12, 1.2 * Math.min(1.6, vs));
+      // 坑缘岩石是留在坑边的静态装饰，不再大量抛向空中冒充"炸飞的石头"。
+      this._spawnRimRocks(d, 0.2 * vs, 4, 0.9 * Math.min(1.2, vs));
       // 裂纹长度随 vs：小笔刷裂纹只在坑口附近，大笔刷才往外爬
       const cracks = [
         [0.64, 0.15],
@@ -1791,7 +1792,9 @@ export class ImpactFx {
         });
       }
       const S = (0.42 + 0.22 * p) * Math.min(1.6, boost) * vs;
-      this._spawnDebris(d, 0.34 * vs, Math.round((36 + 34 * p) * boost), 1.2 * Math.min(1.8, boost));
+      // 假碎石只留极少量当冲击尘屑——飞出去的石头主体交给 Ejecta 的真实实体块，
+      // 否则玩家看到满屏粒子碎石、却找不到一块真正从地表剥离的实体。
+      this._spawnDebris(d, 0.2 * vs, Math.round((5 + 4 * p) * boost), 0.9 * Math.min(1.4, boost));
       this._spawnDust(d, 0.3 * vs, Math.round((5 + 3 * p) * boost), 1.15 * Math.min(1.5, vs), 0xc9a279);
       // —— 火光：白热火球 + 橙红外壳 + 侧向火舌 + 面向镜头的爆闪 + 火星 + 双层冲击环 ——
       this._spawnFire(d, h, S, 'core');

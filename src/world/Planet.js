@@ -138,6 +138,7 @@ export class Planet {
     });
 
     this.mesh = new THREE.Mesh(this.geometry, material);
+    this.mesh.receiveShadow = true; // 接收碎石在地表投下的影子
     this.mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), PLANET_RADIUS + 1);
 
     const halo = new THREE.Mesh(

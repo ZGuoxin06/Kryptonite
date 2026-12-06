@@ -49,8 +49,12 @@ function makeChunkGeometry(salt) {
     const squash = 0.76 + hash(kz, kx, ky) * 0.26;
     pos.setXYZ(i, v.x * r, v.y * r * squash, v.z * r);
   }
-  geo.computeVertexNormals();
-  return geo;
+  // 非索引化：每个三角面有独立法线，flatShading 下棱角出现锐利高光面，
+  // 而不是被平滑法线糊成一团（"硬高光"的关键）。
+  const flat = geo.toNonIndexed();
+  flat.computeVertexNormals();
+  geo.dispose();
+  return flat;
 }
 
 const CHUNK_COLORS = [0xb98a63, 0xad7d57, 0xc4946e, 0xa2764f];
@@ -105,11 +109,11 @@ export class Ejecta {
     this.geomVariants = Math.max(1, EJECTA.geomVariants | 0);
     this.perVariant = Math.ceil(EJECTA.poolMax / this.geomVariants);
     this.chunkMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.94, metalness: 0, flatShading: true,
+      color: 0xffffff, roughness: 0.42, metalness: 0.04, flatShading: true,
     });
     // 落地转持久实体时用带颜色的材质（飞行段靠 instanceColor 上色）
     this.materials = CHUNK_COLORS.map(
-      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.94, metalness: 0, flatShading: true }),
+      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.04, flatShading: true }),
     );
     this.variants = [];
     for (let v = 0; v < this.geomVariants; v += 1) {
@@ -117,6 +121,8 @@ export class Ejecta {
       const mesh = new THREE.InstancedMesh(geo, this.chunkMaterial, this.perVariant);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
+      mesh.castShadow = true; // 飞行碎石在地表投下移动的影子
+      mesh.receiveShadow = true; // 石块之间互相投影
       mesh.name = `ejecta-chunks-${v}`;
       this.root.add(mesh);
       this.variants.push({ geo, mesh });
@@ -142,7 +148,8 @@ export class Ejecta {
         size: 0.02, // R（规划值）
         mass: 0, // 粘土单位（与 size³ 一致的物理质量）
         colorIdx: 0,
-        color: null, // 被剥离土块原本的地表颜色（飞行/落地共用）
+        color: null, // 飞行态显示色（压暗偏土色，保证在地表背景上可见）
+        landColor: null, // 落地后沿用的真实地表色
         age: 0,
         orbit: false,
         orbitHold: EJECTA.orbitDecayStart,
@@ -195,8 +202,34 @@ export class Ejecta {
   }
 
   _flushChunks() {
+    // 活跃块按槽位升序原地压缩到每个变体的前 N 个槽位，再把 mesh.count 裁到 N。
+    // 旧实现固定 count=perVariant：闲置(0 活跃)也提交 4×600 个退化实例（19.2 万面）。
+    // 索引 i 只是 chunk 数据下标，槽位只写不读（无 getMatrixAt），故压缩安全；
+    // update 每帧会重写各 chunk 的源槽位，下一帧再压缩，状态稳定。
+    if (!this._flushColor) this._flushColor = new THREE.Color();
+    const counts = this._flushCounts || (this._flushCounts = []);
+    for (let v = 0; v < this.variants.length; v += 1) counts[v] = 0;
+    const total = this.chunks.length;
+    for (let i = 0; i < total; i += 1) {
+      const c = this.chunks[i];
+      if (!c.active) continue;
+      const vi = (i / this.perVariant) | 0;
+      const variant = this.variants[vi] || this.variants[0];
+      const mesh = variant.mesh;
+      const src = i % this.perVariant;
+      const dst = counts[vi]++;
+      if (dst !== src) {
+        mesh.getMatrixAt(src, this._m);
+        mesh.setMatrixAt(dst, this._m);
+        if (mesh.instanceColor) {
+          mesh.getColorAt(src, this._flushColor);
+          mesh.setColorAt(dst, this._flushColor);
+        }
+      }
+    }
     for (let v = 0; v < this.variants.length; v += 1) {
       const mesh = this.variants[v].mesh;
+      mesh.count = counts[v];
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
@@ -414,10 +447,15 @@ export class Ejecta {
       chunk.size = c.size; // R
       chunk.mass = c.mass ?? 0; // 粘土单位：决定弹道（轻高远/重低近）、落地下沉与搬运负载
       chunk.colorIdx = crust ? crust.colorIdx : c.colorIdx;
-      // 被炸出的土块沿用原地表颜色；没有实体层时退回四档土色。
-      chunk.color = crust?.color
+      // 双色：landColor 是原本的真实地表色（落地后沿用，炸绿地仍落绿土）；
+      // color 是飞行态显示色——在地表色上压暗、偏泥土色，否则绿地飞绿块、
+      // 冰盖飞白块会融进背景，看着像"没有实体碎石、只有特效"。
+      chunk.landColor = crust?.color
         ? crust.color.clone()
         : new THREE.Color(CHUNK_COLORS[chunk.colorIdx]);
+      chunk.color = chunk.landColor.clone().lerp(
+        new THREE.Color(0x6b543f), EJECTA.flightColorContrast,
+      );
       chunk.age = 0;
       chunk.burst = burst;
 
@@ -709,7 +747,7 @@ export class Ejecta {
         dir,
         c.sy / EJECTA.flightVisualScale,
         variant.geo,
-        this.fragments.matFor(c.color),
+        this.fragments.matFor(c.landColor || c.color),
         this.planet,
         {
           x: c.sx / EJECTA.flightVisualScale,

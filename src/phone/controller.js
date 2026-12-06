@@ -2,8 +2,8 @@
  * 手机手柄控制器。
  *
  * 三招（手机 ↔ 桌面画面联动）：
- *   斩击 —— 不断摇手机蓄力，3 秒从 C 叠到 SSS；停手自动放出一道大剑气。
- *            摇动时有持续升调音 + 手机上的蓄力环，桌面在瞄准点画聚气光环。
+ *   斩击 —— 从一次发力的起点累计加速度，方向一变（回锋 / 收手）立即放剑气。
+ *            不需要来回摇动蓄力，挥得越猛档位越高；按钮长按仍可手动蓄力。
  *   拳击 —— 向前推手机（或点「拳」），摄像头握拳也走同一条通道；无攻击间隔，越快越密。
  *   掌击 —— 按住「掌」或长按屏幕，连续拍出如来神掌；无攻击间隔。
  *   一阳指 —— 点「指」发射激光，沿屏幕中心贯穿星球（摄像头竖食指也可触发）。
@@ -300,7 +300,7 @@ function toast(text) {
   toastTimer = window.setTimeout(() => toastEl.classList.remove('show'), 900);
 }
 
-/* ---------------- 斩击：摇动蓄力 ---------------- */
+/* ---------------- 斩击：手动长按蓄力（体感走换向即斩） ---------------- */
 
 const charge = {
   value: 0,
@@ -419,7 +419,7 @@ function chargeLoop(now) {
   if (sinceShake > CHARGE.shakeWindow + CHARGE.releaseAfter) releaseCharge();
 }
 
-/* ---------------- 体感：摇动蓄力 + 推手机出拳 ---------------- */
+/* ---------------- 体感：挥动换向出斩 + 推手机出拳 ---------------- */
 
 const motion = {
   supported: typeof window.DeviceMotionEvent !== 'undefined',
@@ -510,9 +510,8 @@ function finishCalibration() {
     return;
   }
   const info = swing.calibrate(c.acc, c.gyro);
-  charge.threshold = Math.max(4.2, info.threshold * 0.85);
   markMotion('ok', '体感已开启 · 已适配');
-  motionNote.textContent = `本机灵敏度 ${info.threshold.toFixed(1)} m/s²；摇=蓄力斩 推=拳`;
+  motionNote.textContent = `本机灵敏度 ${info.threshold.toFixed(1)} m/s²；挥动换向=斩 推=拳`;
 }
 
 function attachMotion() {
@@ -529,16 +528,6 @@ function attachMotion() {
   }, 2200);
 }
 
-/** 去掉重力的动态加速度模长（m/s²） */
-function dynamicAccel(incl, lin) {
-  if (lin && Number.isFinite(lin.x)) return Math.hypot(lin.x, lin.y, lin.z);
-  if (incl && Number.isFinite(incl.x)) {
-    const mag = Math.hypot(incl.x, incl.y, incl.z);
-    if (mag > 0.5) return Math.abs(mag - 9.81);
-  }
-  return 0;
-}
-
 function onMotion(e) {
   motion.events += 1;
   const incl = e.accelerationIncludingGravity;
@@ -551,30 +540,27 @@ function onMotion(e) {
   }
 
   const now = performance.now();
-  const a = dynamicAccel(incl, lin);
-  charge.energy = Math.max(charge.energy * 0.965, a);
-
-  // —— 摇动 → 蓄力 ——
-  if (a > charge.threshold) {
-    charge.lastShake = now;
-    if (!charge.active) beginCharge();
-    if (now - charge.lastTick > 105) {
-      charge.lastTick = now;
-      audio.shake(charge.value);
-      try {
-        navigator.vibrate?.(6 + Math.round(charge.value * 10));
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
-  // —— 推手机 → 拳击（蓄力期间不误触） ——
   const t = e.timeStamp > 0 ? e.timeStamp : now;
   const move = swing.push(t, incl, lin, gyro);
-  if (!move || move.skill !== 'punch') return;
-  if (charge.active) return;
+  if (!move) return;
   const force = Number.isFinite(move.force) ? move.force : move.power;
+
+  // —— 挥到换向 → 斩击（一次发力就是一次蓄力，不等停手） ——
+  if (move.skill === 'slash') {
+    audio.unlock();
+    audio.slash(force);
+    if (send('slash', move.power, { force, grade: move.grade, charge: move.progress })) {
+      showMove({
+        skill: 'slash', power: move.power, force, grade: move.grade,
+        label: move.reason === 'reverse' ? '换向斩' : '挥斩',
+      });
+      ripple(window.innerWidth / 2, window.innerHeight * 0.4, SKILL_COLOR.slash, 1 + force);
+    }
+    return;
+  }
+
+  // —— 推手机 → 拳击（摄像头握拳走同一条通道） ——
+  if (move.skill !== 'punch' || charge.active) return;
   audio.unlock();
   audio.punch(move.power);
   if (send('punch', move.power, { force, grade: move.grade })) {

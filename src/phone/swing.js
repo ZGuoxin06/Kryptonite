@@ -9,7 +9,8 @@
  *   2) 方向判定：用「施力段净位移 + 峰值速度」加权，而不是只看瞬时速度向量，
  *      手抖 / 挥到一半转向不会再把横斩判成拳击；
  *   3) 陀螺仪融合：rotationRate 参与横 / 竖判定，平移（推 / 收）仍以加速度为准；
- *   4) 回手去重：紧跟着上一招的反向弱挥自动丢弃，不再连出两招；
+ *   4) 换向即斩：从一次发力的起点开始累计加速度方向，方向反转的那一帧立即结算，
+ *      不再需要来回摇动蓄力，也不再吞掉回手那一招；
  *   5) 平滑积分：积分用平滑加速度、爆发力用原始峰值，既稳又不丢爆发感。
  *
  * 输出格式与旧版完全一致（额外多了 gyroAxis / calibrated 等诊断字段），
@@ -30,10 +31,12 @@ export const SWING_DEFAULTS = {
   noiseK: 4.0,         // 起挥阈值 = max(armAccelMin, 静止噪声 × noiseK)
   disarmAccel: 2.5,    // 未校准时收尾阈值；校准后 = max(1.2, 噪声 × 1.5)
   quietSamples: 3,     // 连续安静样本数（60Hz ≈ 50ms）
-  minSwingMs: 100,     // 有效挥动最短时长
-  maxSwingMs: 650,     // 超时强制收尾
-  cooldownMs: 320,     // 两次识别最小间隔
-  reverseMs: 420,      // 反向回手过滤窗口
+  minSwingMs: 45,      // 一次蓄势的最短时长：换向出招要跟手
+  maxSwingMs: 500,     // 超时强制收尾
+  cooldownMs: 70,      // 两次识别最小间隔（连击要快）
+  reverseDot: -0.38,   // 新发力方向与起点累计方向夹角 >112° 视为换向
+  reverseMinAccel: 3.8,// 换向必须是一记真发力，不是手抖
+  reverseMinMs: 40,    // 换向出招的最短蓄势时间
 
   // —— 速度 → 力度 ——
   minSpeed: 0.55,
@@ -268,13 +271,59 @@ export class SwingDetector {
       if (aMag >= disarmT) seg.quiet = 0;
       else seg.quiet += 1;
 
+      // 从起点累计施力方向：换向的判定基准始终是这一记发力的起点，
+      // 不是上一帧，所以一次挥动里不会在抖动中反复触发。
+      if (smoothMag >= disarmT * 0.6) {
+        const w = Math.min(smoothMag, 12) * dt;
+        seg.accSum.x += acc.x * w;
+        seg.accSum.y += acc.y * w;
+        seg.accSum.z += acc.z * w;
+        const m = norm(seg.accSum);
+        if (m > 0.2) {
+          seg.dir.x = seg.accSum.x / m;
+          seg.dir.y = seg.accSum.y / m;
+          seg.dir.z = seg.accSum.z / m;
+        }
+      }
+
       const dur = t - seg.t0;
+      // 方向改变的瞬间就收尾：新的一记发力与起点方向相反 → 立即出招。
+      // 不需要回头再挥一次来「蓄力」，也不用等速度衰减到静止。
+      const reverseStrength = Math.max(this.armThreshold * 0.8, cfg.reverseMinAccel);
+      if (
+        dur >= cfg.reverseMinMs
+        && aMag >= reverseStrength
+        && norm(seg.accSum) > 0.2
+        && (raw.x * seg.dir.x + raw.y * seg.dir.y + raw.z * seg.dir.z) / aMag < cfg.reverseDot
+      ) {
+        // 先结算上一记发力（换向就是它的结束帧），再以这一帧为新起点接着蓄力，
+        // 于是来回挥时每一次换向都会出一招，而不是只在停手时出一次。
+        const result = this.finish(seg, t, 'reverse');
+        const seed = Math.max(1e-6, aMag);
+        this.seg = {
+          t0: t,
+          peakSpeed: speed,
+          peakV: { x: this.vel.x, y: this.vel.y, z: this.vel.z },
+          peakAccel: aMag,
+          peakJerk: aMag >= disarmT ? jerk : 0,
+          peakGyroMag: g ? gMag : 0,
+          peakGyro: g,
+          disp: { x: 0, y: 0, z: 0 },
+          accSum: { x: raw.x / seed, y: raw.y / seed, z: raw.z / seed },
+          dir: { x: raw.x / seed, y: raw.y / seed, z: raw.z / seed },
+          quiet: 0,
+        };
+        this.vel.x = 0;
+        this.vel.y = 0;
+        this.vel.z = 0;
+        return result;
+      }
       if (seg.quiet >= cfg.quietSamples || dur >= cfg.maxSwingMs) {
         this.seg = null;
         this.vel.x = 0;
         this.vel.y = 0;
         this.vel.z = 0;
-        return this.finish(seg, t);
+        return this.finish(seg, t, 'end');
       }
       return null;
     }
@@ -289,13 +338,15 @@ export class SwingDetector {
         peakGyroMag: 0,
         peakGyro: null,
         disp: { x: 0, y: 0, z: 0 },
+        accSum: { x: 0, y: 0, z: 0 },
+        dir: { x: 0, y: 0, z: 0 },
         quiet: 0,
       };
     }
     return null;
   }
 
-  finish(seg, t) {
+  finish(seg, t, reason = 'end') {
     const dur = t - seg.t0;
     if (dur < this.cfg.minSwingMs) return null;
 
@@ -303,44 +354,50 @@ export class SwingDetector {
       disp: seg.disp,
       gyro: seg.peakGyro,
     });
-    if (!cls) return null;
+    // 换向那一帧速度可能已经掉下来，但发力已经攒够，仍要出招。
+    if (!cls && reason !== 'reverse') return null;
 
-    // 回手去重：紧跟上一招的反向弱挥直接丢掉（出拳后的自然收手）
-    const last = this.lastEmit;
-    if (last && t - last.t < this.cfg.reverseMs) {
-      const d = cls.speed < last.speed * 0.72;
-      const dot = seg.peakV.x * last.dir.x + seg.peakV.y * last.dir.y + seg.peakV.z * last.dir.z;
-      const vm = norm(seg.peakV) * norm(last.dir) || 1;
-      if (d && dot / vm < -0.35) return null;
-    }
-
+    const speed = cls ? cls.speed : Math.max(0.3, norm(seg.peakV));
     this.lastEmitT = t;
-    this.lastEmit = { t, speed: cls.speed, dir: { ...seg.peakV } };
-    const power = Math.round(powerFromSpeed(cls.speed, this.cfg) * 1000) / 1000;
+    this.lastEmit = { t, speed, dir: { ...seg.peakV } };
+    const power = Math.round(powerFromSpeed(speed, this.cfg) * 1000) / 1000;
     // 加速度主导：轻挥即使速度不低也拿不到高评级
     const force = forceFromSwing({
       peakAccel: seg.peakAccel,
       peakJerk: seg.peakJerk,
-      speed: cls.speed,
+      speed,
       power,
     });
     const grade = gradeFromForce(force);
+    const reverse = reason === 'reverse';
     return {
-      skill: cls.skill,
-      id: cls.id,
-      label: cls.label,
-      axis: cls.axis,
-      sign: cls.sign,
-      speed: Math.round(cls.speed * 100) / 100,
+      // 方向改变 = 一次斩击结束，无论此前累计方向指向哪条轴
+      skill: reverse ? 'slash' : cls.skill,
+      id: reverse ? 'reverse' : cls.id,
+      label: reverse ? '换向 · 斩击' : cls.label,
+      axis: reverse ? this._dominantAxis(seg.accSum) : cls.axis,
+      sign: reverse ? (seg.accSum.x < 0 ? -1 : 1) : cls.sign,
+      reason,
+      speed: Math.round(speed * 100) / 100,
       power,
       force,
       grade: grade.id,
       gradeName: grade.name,
       peakAccel: Math.round(seg.peakAccel * 10) / 10,
       duration: Math.round(dur),
-      gyroAxis: cls.gyroAxis,
+      progress: clamp(seg.peakAccel / Math.max(1, this.armThreshold * 3.2), 0, 1),
+      gyroAxis: cls ? cls.gyroAxis : null,
       calibrated: this.calibrated,
     };
+  }
+
+  /** 取累计加速度的主轴，只用于换向斩的挥砍方向提示 */
+  _dominantAxis(v) {
+    const ax = Math.abs(v.x);
+    const ay = Math.abs(v.y);
+    const az = Math.abs(v.z);
+    if (az >= Math.max(ax, ay)) return 'z';
+    return ax >= ay ? 'x' : 'y';
   }
 
   /** 线性加速度：优先用设备给的 e.acceleration，否则低通估重力后相减 */

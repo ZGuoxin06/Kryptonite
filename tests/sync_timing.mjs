@@ -105,7 +105,14 @@ const fallback = await p.evaluate(`(async () => {
   const dir = g.centerAimDir();
   g.cast('punch', dir, 0.8, true, { grade: 'A', force: 0.6 });
   const start = { craters: g.craters.length - q.craters0, pending: g.skills.pending.length };
-  await new Promise(r => setTimeout(r, 6500));
+  // ttl 用游戏 dt 计时；headless 下 rAF 会被节流到 8fps 左右、dt 又被 clamp 到 0.05，
+  // 固定等 6.5s 墙钟只推进 ~0.6s 模拟时间，兜底根本走不完。改成轮询队列清空，
+  // 墙钟上限 20s 只是防死循环，判定只看 pending 是否真的归零。
+  const t0 = performance.now();
+  while (g.skills.pending.length > 0 && performance.now() - t0 < 20000) {
+    await new Promise(r => setTimeout(r, 50));
+  }
+  await new Promise(r => setTimeout(r, 100));
   clearInterval(sampler);
   return { start, end: { craters: g.craters.length - q.craters0, pending: g.skills.pending.length },
     impacts: q.impacts, ttlFirst: q.ttl[0], ttlLast: q.ttl[q.ttl.length - 1], tickCount: q.ttl.length };

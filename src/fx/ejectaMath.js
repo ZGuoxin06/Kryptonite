@@ -33,6 +33,9 @@ export const EJECTA = {
   // 飞行段视觉放大：土块本体很小（落地碎一点），但空中必须看得见"炸飞/环绕"，
   // 否则 2~3 像素的碎屑混在背景里等于隐形。落地时缩回真实尺寸，不影响搬运/修复。
   flightVisualScale: 4.5,
+  // 飞行态显示色向深泥土色混合的比例：飞行时压暗以便从地表背景上跳出来，
+  // 落地后恢复真实地表色（炸绿地飞出的土落地仍是绿的）。
+  flightColorContrast: 0.55,
   gravity: 3.4, // R/s²（旧基准），Ejecta 内部按星球半径/慢放系数换算
   drag: 0.018, // 基础低阻力：先稳定绕行，落地段由 Ejecta 渐进加大
   speedBase: 0.62, // 初速整体倍率 = base + gain·power
@@ -237,7 +240,7 @@ export function planBurst({ power = 1, skill = 'boom', craterVol = 0, rng = Math
     const ringN = Math.max(1, Math.round(EJECTA.orbitRings));
     // sizeRank：0=最大块走内圈，1=最小块走外圈（light 越大越轻）
     const sizeRank = light;
-    const rIdx = Math.min(ringN - 1, Math.floor(sizeRank * ringN + (rng() - 0.5) * 1.2));
+    const rIdx = Math.max(0, Math.min(ringN - 1, Math.floor(sizeRank * ringN + (rng() - 0.5) * 1.2)));
     const rT = ringN > 1 ? rIdx / (ringN - 1) : 0;
     const orbitLane = clamp(
       EJECTA.orbitLaneMin + rT * (EJECTA.orbitLaneMax - EJECTA.orbitLaneMin)

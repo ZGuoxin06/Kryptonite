@@ -72,28 +72,37 @@ const push = classifyVelocity({ x: 0.2, y: 0.1, z: -2.6 }, undefined, undefined,
 assert.equal(push.skill, 'punch');
 ok('推拳保持 z 轴优先级，弱旋转不抢方向');
 
-/* 5. 回手去重：正向挥之后紧跟的反向弱挥只字不出 */
-function feedSegment(d, amp, t0) {
+/* 5. 换向即斩：一次发力从起点累计，方向反转那一帧立刻出招，不需要来回摇 */
+function feedSegment(d, amp, t0, count = 10, tail = 0) {
   const out = [];
   let t = t0;
-  for (let i = 0; i < 10; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     const r = d.push(t, null, { x: amp, y: 0, z: 0 });
     if (r) out.push(r);
     t += 16.7;
   }
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < tail; i += 1) {
     const r = d.push(t, null, { x: 0, y: 0, z: 0 });
     if (r) out.push(r);
     t += 16.7;
   }
   return { out, t };
 }
-const d = new SwingDetector({ cooldownMs: 50, reverseMs: 600 });
-const first = feedSegment(d, 25, 1000);
-const second = feedSegment(d, -8, first.t);
-assert.equal(first.out.length, 1, '主挥应被识别');
-assert.equal(second.out.length, 0, '反向弱回手应被丢弃');
-ok('回手去重：出拳后的自然收手不再连出两招');
+const d = new SwingDetector({ cooldownMs: 50 });
+const first = feedSegment(d, 9, 1000, 10);
+assert.equal(first.out.length, 0, '一次发力期间还在蓄力，不应提前出招');
+// 紧接着往回发力：起点方向一变，上一记蓄力立刻结算成斩击
+const second = feedSegment(d, -9, first.t, 3);
+assert.equal(second.out.length, 1, '方向改变的瞬间应立即识别一次斩击');
+assert.equal(second.out[0].skill, 'slash', '换向统一结算为斩击');
+assert.equal(second.out[0].reason, 'reverse');
+assert.ok(/换向/.test(second.out[0].label));
+assert.ok(second.out[0].duration < 250, '换向出招不能等回手挥完或停手');
+// 再换向一次也必须出招：来回挥就是连续斩击，不存在「摇够次数才蓄满」
+const third = feedSegment(d, 9, second.t, 3);
+assert.equal(third.out.length, 1, '再次换向应连续出招');
+assert.equal(third.out[0].reason, 'reverse');
+ok('换向即斩：从起点累计发力，方向一变立即出招（不再来回摇蓄力）');
 
 /* 6. 陀螺仪样本真正进入检测器（push 第 4 参数） */
 const d2 = new SwingDetector({ cooldownMs: 50 });
