@@ -454,7 +454,7 @@ pet.addEventListener('pointermove', (e) => {
   if (pendingDrag && Math.hypot(e.screenX - downX, e.screenY - downY) > 6) {
     pendingDrag = false;
     dragging = true;
-    if (api) api.dragStart();
+    if (api) api.dragStart(downX, downY);
   }
   if (dragging && api) api.dragMove();
 });

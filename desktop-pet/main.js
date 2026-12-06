@@ -137,15 +137,20 @@ if (!app.requestSingleInstanceLock()) {
     win.setPosition(Math.round(x), Math.round(y));
   }
 
-  ipcMain.on('drag-start', () => {
+  ipcMain.on('drag-start', (_event, sx, sy) => {
     if (!win) return;
     console.log('[pet] drag-start');
     dragging = true;
-    const cursor = screen.getCursorScreenPoint();
+    // 用按下时的屏幕坐标做锚点：快速拖动时光标可能已经离开窗口，
+    // 再用当前光标会算出“原地不动”的偏移。
+    const fallback = screen.getCursorScreenPoint();
+    const cursor =
+      Number.isFinite(sx) && Number.isFinite(sy) ? { x: sx, y: sy } : fallback;
     const [wx, wy] = win.getPosition();
     dragOffset = { x: wx - cursor.x, y: wy - cursor.y };
     if (dragTimer) clearInterval(dragTimer);
     dragTimer = setInterval(moveWindowToCursor, 16);
+    moveWindowToCursor();
   });
 
   ipcMain.on('drag-move', moveWindowToCursor);
