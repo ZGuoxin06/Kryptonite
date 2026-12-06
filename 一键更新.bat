@@ -12,10 +12,10 @@ if errorlevel 1 (
 
 echo [1/4] 检查本地改动...
 set "STASHED=0"
-for /f "delims=" %%i in ('git status --porcelain') do set "STASHED=1"
+for /f "delims=" %%i in ('git status --porcelain --untracked-files=no') do set "STASHED=1"
 if "%STASHED%"=="1" (
     echo 检测到未提交的本地修改，先自动暂存...
-    git stash push -u -m "auto-update"
+    git stash push -m "auto-update"
     if errorlevel 1 (
         echo [错误] 暂存失败，已中止，没有修改任何文件。
         if /i not "%~1"=="--no-pause" pause
