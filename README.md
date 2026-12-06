@@ -10,7 +10,7 @@
 node server.mjs 5173
 ```
 
-浏览器打开 http://localhost:5173 。也可以用 `npm run serve`（等价）。
+浏览器打开 http://localhost:5173 。也可以用 `npm run serve`（等价），或直接双击根目录的 `启动游戏.bat`。
 
 > 不要直接双击 `index.html`：`file://` 下 ES Module 和 Worker 无法加载。
 
@@ -65,6 +65,8 @@ cd desktop-pet
 npm install
 npm start
 ```
+
+也可以直接双击根目录的 `启动桌宠.bat`（首次会自动安装依赖）。
 
 桌宠会显示日期、时间和当地天气；右键菜单可以重置星球、切换置顶、打开桌面游戏或退出。
 

@@ -27,3 +27,6 @@ tests/out/
 
 # WorkBuddy 本地工作数据（工作日志/备份/临时脚本）
 .workbuddy/
+
+# 本地整理归档（历史备份、证书备份、临时日志）
+_archive/
