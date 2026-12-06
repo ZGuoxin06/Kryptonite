@@ -20,7 +20,10 @@ const Z_AXIS = new THREE.Vector3(0, 0, 1);
 
 const MISSILE_POOL = 30;
 const WAVE_POOL = 8;
-const PALM_POOL = 4;
+const PALM_POOL = 6;
+// 连击很快（100ms 一拳、单拳飞行 0.3s），池必须大于「同时飞着的拳数」，
+// 否则会复用还没落地的槽位、把 onHit 覆盖掉，破坏只能等 0.95s 兜底 → 手感断档。
+const FIST_POOL = 12;
 const LASER_POOL = 3;
 
 function canvas2d(w, h) {
@@ -236,6 +239,118 @@ function palmTexture() {
   return toTexture(c);
 }
 
+/**
+ * 拳头贴图：正面握拳——四个指节 + 横压的拇指 + 拳峰高光，金边。
+ * 和手掌复用同一套「白色模板 → source-in 上色 → 三层描边」手法。
+ */
+function fistTexture() {
+  const S = 512;
+  const [c, ctx] = canvas2d(S, S);
+
+  // 1) 白色拳头轮廓（alpha 模板）
+  const [shape, sctx] = canvas2d(S, S);
+  sctx.fillStyle = '#fff';
+  sctx.strokeStyle = '#fff';
+  sctx.lineJoin = 'round';
+  sctx.lineCap = 'round';
+  // 手腕：从拳底伸出
+  sctx.beginPath();
+  sctx.ellipse(258, 452, 58, 46, 0, 0, TAU);
+  sctx.fill();
+  // 拳身：蜷起的手指 + 掌根，略收窄的圆角块
+  sctx.beginPath();
+  sctx.moveTo(158, 258);
+  sctx.quadraticCurveTo(158, 176, 252, 174);
+  sctx.quadraticCurveTo(352, 174, 356, 258);
+  sctx.lineTo(356, 386);
+  sctx.quadraticCurveTo(356, 428, 314, 432);
+  sctx.lineTo(204, 432);
+  sctx.quadraticCurveTo(158, 428, 158, 386);
+  sctx.closePath();
+  sctx.fill();
+  // 四个指节：明显凸出拳身上沿的圆丘，半径依次变化
+  for (const [x, y, rx, ry] of [
+    [190, 176, 46, 52], [252, 158, 49, 58], [314, 166, 47, 54], [364, 190, 40, 46],
+  ]) {
+    sctx.beginPath();
+    sctx.ellipse(x, y, rx, ry, 0, 0, TAU);
+    sctx.fill();
+  }
+  // 拇指：从左下斜压过拳面，末端圆头搭在指节上
+  sctx.lineWidth = 60;
+  sctx.beginPath();
+  sctx.moveTo(196, 330);
+  sctx.lineTo(228, 300);
+  sctx.stroke();
+  sctx.beginPath();
+  sctx.arc(232, 296, 30, 0, TAU);
+  sctx.fill();
+
+  // 2) 上色：斜向金属渐变
+  const tint = (color) => {
+    const [tc, tctx] = canvas2d(S, S);
+    tctx.drawImage(shape, 0, 0);
+    tctx.globalCompositeOperation = 'source-in';
+    if (typeof color === 'string') {
+      tctx.fillStyle = color;
+    } else {
+      const g = tctx.createLinearGradient(150, 150, 380, 460);
+      g.addColorStop(0, '#fff4d4');
+      g.addColorStop(0.32, '#ffc45c');
+      g.addColorStop(0.72, '#ef8a2c');
+      g.addColorStop(1, '#a34510');
+      tctx.fillStyle = g;
+    }
+    tctx.fillRect(0, 0, S, S);
+    return tc;
+  };
+  const body = tint(null);
+
+  // 3) 指节分隔线 + 拳峰高光 + 拇指关节
+  {
+    const bctx = body.getContext('2d');
+    bctx.lineCap = 'round';
+    // 指节分隔：四条深沟从指缝往下延伸，让"四根手指"读得出来
+    bctx.strokeStyle = 'rgba(110,42,6,0.55)';
+    bctx.lineWidth = 7;
+    for (const [x, y0] of [[222, 208], [284, 192], [341, 200]]) {
+      bctx.beginPath();
+      bctx.moveTo(x, y0);
+      bctx.lineTo(x + 4, y0 + 62);
+      bctx.stroke();
+    }
+    // 每个指节上一道弧形高光
+    bctx.strokeStyle = 'rgba(255,250,226,0.68)';
+    bctx.lineWidth = 9;
+    for (const [x, y, rx, ry] of [
+      [190, 168, 30, 34], [252, 150, 32, 38], [314, 158, 30, 35], [364, 182, 26, 30],
+    ]) {
+      bctx.beginPath();
+      bctx.ellipse(x, y, rx, ry, 0, Math.PI * 1.12, Math.PI * 1.88);
+      bctx.stroke();
+    }
+    // 拇指关节褶皱
+    bctx.strokeStyle = 'rgba(110,42,6,0.4)';
+    bctx.lineWidth = 5;
+    bctx.beginPath();
+    bctx.moveTo(214, 322);
+    bctx.lineTo(238, 306);
+    bctx.stroke();
+  }
+
+  // 4) 三层描边：外深褐 → 金 → 本体
+  const dark = tint('#7d2d0a');
+  const gold = tint('#ffd884');
+  const ring = (img, scale) => {
+    const s = S * scale;
+    ctx.drawImage(img, (S - s) * 0.5, (S - s) * 0.5, s, s);
+  };
+  ring(dark, 1.075);
+  ring(gold, 1.036);
+  ctx.drawImage(body, 0, 0);
+  return toTexture(c);
+}
+
 export class AttackFx {
   constructor(parent, opts = {}) {
     this.root = new THREE.Group();
@@ -257,10 +372,12 @@ export class AttackFx {
     this.waveTex = waveTexture();
     this.beamTex = beamTexture();
     this.dotTex = dotTexture();
+    this.fistTex = fistTexture();
 
     this._buildMissiles();
     this._buildWaves();
     this._buildPalms();
+    this._buildFists();
     this._buildLasers();
     this._buildAura();
   }
@@ -496,6 +613,8 @@ export class AttackFx {
     const d = dir.clone().normalize();
     const p = clamp(power, 0.25, 1);
     const b = clamp(boost, 0.8, 2.4);
+    // 笔刷倍率：剑气宽度与扫距都跟着笔刷缩放，和真实刀痕/坑口对齐；限幅避免铺满整球
+    const z = clamp(size, 0.35, 2.6);
     const slot = this.waves.find((w) => !w.active) || this.waves[0];
     const w = slot;
 
@@ -509,8 +628,8 @@ export class AttackFx {
     const h = Math.max(this.sampleH(d), 0);
     w.center.copy(d).multiplyScalar(PLANET_RADIUS + h + 0.16 * WORLD_SCALE);
     w.tangent.copy(tangent);
-    w.size = (0.92 + 0.45 * p) * (0.9 + 0.35 * charge) * b;
-    w.sweep = (0.46 + 0.38 * p) * (0.9 + 0.45 * charge) * WORLD_SCALE;
+    w.size = (0.92 + 0.45 * p) * (0.9 + 0.35 * charge) * b * z;
+    w.sweep = (0.46 + 0.38 * p) * (0.9 + 0.45 * charge) * WORLD_SCALE * z;
     w.life = 0.3 + 0.14 * p;
     w.strength = clamp(0.75 + 0.35 * p + 0.4 * charge, 0.7, 1);
     w.age = 0;
@@ -810,6 +929,207 @@ export class AttackFx {
     }
   }
 
+  /* ---------------- 拳头（替代导弹） ---------------- */
+
+  _buildFists() {
+    const plane = new THREE.PlaneGeometry(1, 1);
+    const shockGeo = new THREE.RingGeometry(0.86, 1, 64);
+    this.fists = [];
+    for (let i = 0; i < FIST_POOL; i += 1) {
+      const group = new THREE.Group();
+
+      // 拳头本体：带指节/金边的贴图平面，普通混合避免烧白
+      const mat = new THREE.MeshBasicMaterial({
+        map: this.fistTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const hand = new THREE.Mesh(plane, mat);
+      hand.position.y = 0.02; // 贴图上拳心偏下，抬一点让拳峰落在 group 原点
+      hand.scale.set(1.72, 1.72, 1);
+      hand.renderOrder = 8;
+      group.add(hand);
+
+      // 出拳光晕：旧的能量辉光，收小只做落势
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.glowTex,
+        color: 0xffb45c,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }));
+      halo.scale.setScalar(0.5 * WORLD_SCALE);
+      halo.position.z = -0.1;
+      group.add(halo);
+
+      // 两层残影：挂在 root，每帧取更靠后的位姿
+      const ghosts = [];
+      for (let k = 0; k < 2; k += 1) {
+        const gm = mat.clone();
+        gm.opacity = 0;
+        const ghost = new THREE.Mesh(plane, gm);
+        ghost.position.y = hand.position.y;
+        ghost.visible = false;
+        ghost.renderOrder = 7;
+        this.root.add(ghost);
+        ghosts.push({
+          mesh: ghost, mat: gm,
+          pos: new THREE.Vector3(), quat: new THREE.Quaternion(),
+        });
+      }
+
+      // 命中冲击波环：从拳峰铺开
+      const shockMat = new THREE.MeshBasicMaterial({
+        color: 0xffd08a,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      const shock = new THREE.Mesh(shockGeo, shockMat);
+      shock.visible = false;
+      shock.renderOrder = 9;
+      this.root.add(shock);
+
+      group.visible = false;
+      group.renderOrder = 8;
+      this.root.add(group);
+      this.fists.push({
+        group, mat, haloMat: halo.material, ghosts, shock, shockMat,
+        active: false, age: 0, life: 0.34,
+        from: new THREE.Vector3(), to: new THREE.Vector3(),
+        size: 1, power: 0.6, hit: false, dir: new THREE.Vector3(),
+        shockAge: 0, onHit: null,
+      });
+    }
+  }
+
+  /** 一次拳击 → 一记具象拳头从上方砸向落点（命中帧回调 onHit，时序不变） */
+  fist({ dir, power = 0.7, boost = 1, onHit = null }) {
+    const d = dir.clone().normalize();
+    const p = clamp(power, 0.3, 1);
+    const b = clamp(boost, 0.8, 2.2);
+    const s = this.fists.find((q) => !q.active) || this.fists[0];
+    // 池满被迫复用时，不能把上一拳还没结算的破坏吞掉
+    if (s.active && s.onHit) {
+      const cb = s.onHit;
+      s.onHit = null;
+      cb();
+    }
+
+    const h = Math.max(this.sampleH(d), 0);
+    s.dir.copy(d);
+    s.to.copy(d).multiplyScalar(PLANET_RADIUS + h + 0.05 * WORLD_SCALE);
+    // 从侧上方斜着砸下来：正对镜头会糊成一片，偏一点保留拳形。
+    // 起点留在画面内（地表上方约 0.7R），整段出拳都看得见。
+    const tilt = this._scatter(d, Math.PI / 2);
+    s.from.copy(d).applyAxisAngle(tilt, 0.26).normalize()
+      .multiplyScalar(PLANET_RADIUS + h + (0.66 + 0.18 * p) * PLANET_RADIUS);
+    s.size = (0.78 + 0.36 * p) * Math.min(1.25, b);
+    s.power = clamp(p * b, 0.35, 1.2);
+    s.life = 0.3 + this.rng() * 0.08; // 拳比掌快，连打才跟手
+    s.age = 0;
+    s.hit = false;
+    s.onHit = onHit;
+    s.active = true;
+    s.group.visible = true;
+    s.group.position.copy(s.from);
+    s.group.scale.setScalar(s.size * 0.5);
+    s.group.quaternion.setFromUnitVectors(Z_AXIS, d);
+    s.group.rotateZ((this.rng() - 0.5) * 0.4);
+    s.mat.opacity = 0;
+    s.haloMat.opacity = 0;
+    s.shockAge = 0;
+    s.shock.visible = false;
+    s.shockMat.opacity = 0;
+    for (const gh of s.ghosts) {
+      gh.pos.copy(s.from);
+      gh.quat.copy(s.group.quaternion);
+      gh.mesh.position.copy(s.from);
+      gh.mesh.quaternion.copy(s.group.quaternion);
+      gh.mesh.visible = false;
+      gh.mat.opacity = 0;
+    }
+  }
+
+  _updateFists(dt) {
+    for (const s of this.fists) {
+      if (!s.active) continue;
+      s.age += dt;
+      const k = s.age / s.life;
+      const fall = 0.64; // 前 64% 砸下，后面是命中余韵
+      if (k < fall) {
+        const e = (k / fall) ** 2.1; // 越砸越快
+        s.group.position.copy(s.from).lerp(s.to, e);
+        s.group.scale.setScalar(s.size * (0.5 + 0.5 * e));
+        s.mat.opacity = 0.55 + 0.32 * e;
+        s.haloMat.opacity = 0.14 + 0.14 * e;
+        for (let gi = 0; gi < s.ghosts.length; gi += 1) {
+          const gh = s.ghosts[gi];
+          gh.pos.lerp(s.group.position, 0.24 + 0.12 * gi);
+          gh.quat.slerp(s.group.quaternion, 0.3 + 0.12 * gi);
+          gh.mesh.position.copy(gh.pos);
+          gh.mesh.quaternion.copy(gh.quat);
+          const sc = s.size * 1.72 * (0.5 + 0.5 * e) * (1 - 0.12 * (gi + 1));
+          gh.mesh.scale.set(sc, sc, 1);
+          gh.mesh.visible = true;
+          gh.mat.opacity = (0.1 + 0.14 * e) * (gi === 0 ? 1 : 0.55);
+        }
+        continue;
+      }
+      if (!s.hit) {
+        s.hit = true;
+        // 拳峰触地这一帧才结算破坏（时序不变）
+        if (s.onHit) {
+          const cb = s.onHit;
+          s.onHit = null;
+          cb();
+        }
+        if (this.onBurst) this.onBurst(s.dir, s.power);
+        s.shockAge = 0;
+        s.shock.visible = true;
+        s.shock.position.copy(s.to).addScaledVector(s.dir, 0.03 * WORLD_SCALE);
+        s.shock.quaternion.copy(s.group.quaternion);
+        s.shockMat.opacity = 0.85;
+        for (const gh of s.ghosts) gh.mesh.visible = false;
+      }
+      const kk = (k - fall) / (1 - fall);
+      if (kk >= 1) {
+        s.active = false;
+        s.group.visible = false;
+        s.mat.opacity = 0;
+        s.haloMat.opacity = 0;
+        s.shock.visible = false;
+        s.shockMat.opacity = 0;
+        for (const gh of s.ghosts) { gh.mesh.visible = false; gh.mat.opacity = 0; }
+        continue;
+      }
+      // 砸下后微微陷入 + 淡出
+      s.group.position.copy(s.to).addScaledVector(s.dir, -0.1 * WORLD_SCALE * kk);
+      s.group.scale.setScalar(s.size * (1 + 0.14 * kk));
+      s.mat.opacity = 0.62 * (1 - kk) ** 1.6;
+      s.haloMat.opacity = 0.3 * (1 - kk) ** 2;
+      s.shockAge += dt;
+      const sk = s.shockAge / 0.3;
+      if (sk < 1) {
+        const grow = 1 - (1 - sk) ** 2.2;
+        s.shock.scale.setScalar(s.size * (0.5 + 2.1 * grow));
+        s.shockMat.opacity = 0.85 * (1 - sk) ** 1.4;
+      } else {
+        s.shock.visible = false;
+        s.shockMat.opacity = 0;
+      }
+    }
+  }
+
   /* ---------------- 一阳指激光 ---------------- */
 
   _buildLasers() {
@@ -849,9 +1169,12 @@ export class AttackFx {
       core.renderOrder = 10;
       group.add(core);
 
-      // 能量流：贴着 core 的滚动亮纹，比 core 略粗
+      // 能量流：贴着 core 的滚动亮纹，比 core 略粗。
+      // 每束克隆一份贴图，独立维护 offset —— 否则多发并发时最后一束会覆盖前面那束的相位。
+      const streamTex = this.beamTex.clone();
+      streamTex.needsUpdate = true;
       const streamMat = new THREE.MeshBasicMaterial({
-        map: this.beamTex,
+        map: streamTex,
         color: 0xbdf0ff,
         transparent: true,
         opacity: 0,
@@ -906,7 +1229,7 @@ export class AttackFx {
       this.root.add(group);
       this.lasers.push({
         group, core, glow, stream, entry, exit, entryRing, exitRing,
-        coreMat, glowMat, streamMat,
+        coreMat, glowMat, streamMat, streamTex,
         entryMat: entry.material, exitMat: exit.material,
         entryRingMat: entryRing.material, exitRingMat: exitRing.material,
         ringAge: 0,
@@ -982,9 +1305,9 @@ export class AttackFx {
       const tailFade = 1 - Math.max(0, k - 0.36) / 0.64;
       l.coreMat.opacity = (k < 0.36 ? 0.4 + 0.5 * reach : tailFade) * (0.85 + 0.15 * l.power);
       l.glowMat.opacity = 0.34 * (0.4 + 0.6 * reach) * tailFade;
-      // 能量流沿轴向滚动
+      // 能量流沿轴向滚动（各束用自己的贴图，互不干扰）
       l.streamMat.opacity = 0.5 * Math.min(1, k * 8) * tailFade;
-      this.beamTex.offset.y = (l.beamTexOffset + k * 3.2) % 1;
+      l.streamTex.offset.y = (l.beamTexOffset + k * 3.2) % 1;
       // 入射蓄势：头几帧亮点快速闪烁，然后稳定
       const charge = k < 0.1 ? 0.45 + 0.55 * Math.abs(Math.sin(k * 90)) : 1;
       l.entryMat.opacity = (0.5 + 0.45 * Math.min(1, k * 6)) * charge;
@@ -1230,6 +1553,7 @@ export class AttackFx {
     this._updateMissiles(dt);
     this._updateWaves(dt);
     this._updatePalms(dt);
+    this._updateFists(dt);
     this._updateLasers(dt);
     this._updateAura(dt);
   }
@@ -1255,6 +1579,16 @@ export class AttackFx {
       s.mat.opacity = 0;
       s.haloMat.opacity = 0;
       s.sigilMat.opacity = 0;
+      s.shock.visible = false;
+      s.shockMat.opacity = 0;
+      for (const gh of s.ghosts) { gh.mesh.visible = false; gh.mat.opacity = 0; }
+      s.onHit = null;
+    }
+    for (const s of this.fists) {
+      s.active = false;
+      s.group.visible = false;
+      s.mat.opacity = 0;
+      s.haloMat.opacity = 0;
       s.shock.visible = false;
       s.shockMat.opacity = 0;
       for (const gh of s.ghosts) { gh.mesh.visible = false; gh.mat.opacity = 0; }

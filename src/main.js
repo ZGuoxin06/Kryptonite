@@ -82,8 +82,10 @@ window.__npcAudio = npcAudio;
 
 // NPC 气泡弹窗：被打飞 / 修坑 / 闲聊，最多同时 3 个
 const npcTalk = new NpcDialogue(game);
+game.npcTalk = npcTalk;
 window.__npcTalk = npcTalk;
 
 // 点击小人进入第三人称跟随视角，ESC 退出
 const followCam = new MinionFollowCam(game);
+game.followCam = followCam;
 window.__followCam = followCam;

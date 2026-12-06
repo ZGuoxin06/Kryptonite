@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { brushScale, skillBrushScale, PLANET_RADIUS, POWER, RINGS, SEGMENTS, SKILLS } from '../core/config.js';
+import { brushScale, skillBrushScale, gestureBrushScale, PLANET_RADIUS, POWER, RINGS, SEGMENTS, SKILLS } from '../core/config.js';
 import { craterVolume, planBurst } from '../fx/ejectaMath.js';
 import { strikeFor } from '../core/force.js';
 
@@ -48,10 +48,12 @@ export class SkillSystem {
     const strike = strikeFor(opts.grade, opts.force);
 
     const hasFx = !!(this.fx && typeof this.fx.impact === 'function');
+    // 手势通道用固定笔刷（不跟随滑块）；键鼠仍走 skillBrushScale
+    const brushMul = opts.gesture ? gestureBrushScale(skill) : skillBrushScale(skill);
     const job = {
       done: false,
       ttl: 0.95, // 用游戏 dt 计时（与特效同一时钟），远长于最长动画 0.54s
-      skill, d, p, cfg, strike, opts, hasFx,
+      skill, d, p, cfg, strike, opts, hasFx, brushMul,
       resolve: null,
     };
     job.resolve = () => {
@@ -67,7 +69,7 @@ export class SkillSystem {
         skill,
         dir: d,
         power: p,
-        radiusScale: skillBrushScale(skill) * strike.brush,
+        radiusScale: brushMul * strike.brush,
         grade: strike.grade.id,
         fxBoost: strike.fx,
         force: Number.isFinite(opts.force) ? opts.force : p,
@@ -83,7 +85,7 @@ export class SkillSystem {
 
   /** 武器命中帧：改高度场、记账、抛碎石、广播命中事件 */
   _resolve(job) {
-    const { skill, d, p, cfg, strike, opts, hasFx } = job;
+    const { skill, d, p, cfg, strike, opts, hasFx, brushMul } = job;
 
     // 快照必须在 deform 前一刻做：飞行期间可能有别的攻击改过高度场
     const volBefore = this._volBefore && this._volBefore.length === this.planet.count
@@ -91,9 +93,10 @@ export class SkillSystem {
       : (this._volBefore = new Float32Array(this.planet.count));
     volBefore.set(this.planet.heights);
 
-    const radius = cfg.radius * skillBrushScale(skill) * strike.brush * (POWER.radiusBase + POWER.radiusGain * p);
+    const radius = cfg.radius * brushMul * strike.brush * (POWER.radiusBase + POWER.radiusGain * p);
     const count = Math.max(3, Math.round(cfg.fragments * strike.brush * (POWER.fragmentBase + POWER.fragmentGain * p)));
     const depthScale = PLANET_RADIUS;
+    let slashSpan = 4 * 0.043; // 沟壑半跨度，slash 分支会按实际采样更新
 
     if (skill === 'laser') {
       // 一阳指：前后各挖一个几乎打通球心的细孔，视觉上是一条贯穿星球的光路
@@ -109,13 +112,25 @@ export class SkillSystem {
       if (axis.lengthSq() < 0.001) axis.set(1, 0, 0);
       axis.normalize();
 
-      for (let i = -4; i <= 4; i += 1) {
-        const q = new THREE.Quaternion().setFromAxisAngle(axis, i * 0.043);
+      // 沿横扫方向挖一条真正的沟：中段深、两端收窄，叠加出可见的沟壁。
+      // deform 对挖掘会把坡度量化成台阶，正好让沟壁有棱角而不是圆碗。
+      const STEPS = 5;
+      const GAP = 0.042; // 相邻采样点角距（rad）
+      slashSpan = STEPS * GAP;
+      const baseDepth = cfg.depth * depthScale * strike.depth * p;
+      for (let i = -STEPS; i <= STEPS; i += 1) {
+        const q = new THREE.Quaternion().setFromAxisAngle(axis, i * GAP);
         const sd = d.clone().applyQuaternion(q).normalize();
-        const depth = cfg.depth * depthScale * strike.depth * (1 - Math.abs(i) * 0.14) * p;
+        const t = Math.abs(i) / STEPS;
+        const profile = 0.3 + 0.7 * (1 - t * t); // 中心 1 → 两端 0.3
+        const depth = baseDepth * profile * 0.32;
         this.planet.deform(sd, radius, -depth);
         this.craters.push({ dir: sd, radius, depth });
       }
+      // 中心再压一条更窄更深的槽 → V 型沟底，能直接看到地面里去
+      const coreDepth = baseDepth * 0.62;
+      this.planet.deform(d, radius * 0.42, -coreDepth);
+      this.craters.push({ dir: d.clone(), radius: radius * 0.42, depth: coreDepth });
     } else {
       const depth = cfg.depth * depthScale * strike.depth * p;
       this.planet.deform(d, radius, -depth);
@@ -150,7 +165,7 @@ export class SkillSystem {
       this.fragments.spawn(d, count, {
         power: p,
         skill,
-        spread: (skill === 'boom' ? 0.62 : skill === 'slash' ? 0.42 : 0.34) * skillBrushScale(skill) * strike.brush,
+        spread: (skill === 'boom' ? 0.62 : skill === 'slash' ? 0.42 : 0.34) * brushMul * strike.brush,
         blastDir: d,
       });
     }
@@ -161,7 +176,7 @@ export class SkillSystem {
       this.spawnRing(d, radius * (skill === 'boom' ? 2.8 : 2.0) * (0.75 + 0.35 * p), skill === 'boom' ? '#ffb27a' : '#bfe9ff');
     }
 
-    const hitAngle = skill === 'slash' ? radius + 4 * 0.043 : radius * 1.25;
+    const hitAngle = skill === 'slash' ? radius + slashSpan : radius * 1.25;
     this.bus.emit('impact', {
       skill, dir: d, power: p, hitAngle, craterVolume: craterVol, plan,
       grade: strike.grade.id,

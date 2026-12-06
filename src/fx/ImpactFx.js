@@ -1675,11 +1675,12 @@ export class ImpactFx {
   }
 
   /** 飞行段：只生成具象武器，把结算回调挂到命中帧 */
-  _armAttackHit({ skill, dir, power = 1, fxBoost = 1, charge = 0, onHit }) {
+  _armAttackHit({ skill, dir, power = 1, fxBoost = 1, charge = 0, radiusScale = 1, onHit }) {
     if (!this.attack) { onHit(); return; }
     const d = dir.clone().normalize();
     const p = clamp(power, 0.3, 1);
     const boost = clamp(Number(fxBoost) || 1, 0.7, 3);
+    const rs = clamp(radiusScale, 0.6, 2.6); // 笔刷倍率：剑气宽度跟着笔刷走
     if (skill === 'boom') {
       this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost), onHit });
     } else if (skill === 'laser') {
@@ -1688,16 +1689,10 @@ export class ImpactFx {
       const axis = new THREE.Vector3(0, 1, 0).cross(d);
       if (axis.lengthSq() < 1e-4) axis.set(1, 0, 0);
       axis.normalize();
-      this.attack.swordWave({ dir: d, power: p, size: 1, boost, charge, axis: axis.clone(), onHit });
+      this.attack.swordWave({ dir: d, power: p, size: rs, boost, charge, axis: axis.clone(), onHit });
     } else if (skill === 'punch') {
-      this.attack.barrage({
-        dir: d,
-        power: p,
-        count: 2 + Math.round(3 * p),
-        boost: Math.min(1.8, boost),
-        spread: 0.07 + 0.05 * p, // 落点收进坑口，别让导弹砸在坑外
-        onHit,
-      });
+      // 一记具象拳头砸向落点，命中帧回调 onHit 结算破坏（时序与旧导弹一致）
+      this.attack.fist({ dir: d, power: p, boost: Math.min(1.8, boost), onHit });
     } else {
       // 非三招式没有飞行实体，直接结算，避免破坏丢失
       onHit();
@@ -1870,7 +1865,7 @@ export class ImpactFx {
       this._spawnFlash(d, h, (0.2 + 0.12 * p) * Math.min(1.7, boost));
       this._spawnWave(d, h, (0.16 + 0.08 * p) * Math.min(1.8, boost), 0.24, 0.5, 0xbfe9ff);
       // 具象化斩击：一道半月剑气贴着刀痕横扫过去（蓄力越满越宽越亮）
-      if (spawnAttack) this.attack.swordWave({ dir: d, power: p, size: 1, boost, charge, axis: axis.clone() });
+      if (spawnAttack) this.attack.swordWave({ dir: d, power: p, size: rs, boost, charge, axis: axis.clone() });
     } else if (skill === 'mold') {
       // 手机「捏/堆」：只给土屑与柔和小环，不铺焦痕（这不是破坏）
       this._spawnDust(d, 0.08, 2, 0.45, 0xbfa07d);
@@ -1910,14 +1905,8 @@ export class ImpactFx {
       this._spawnSpokes(d, h, (0.3 + 0.16 * p) * Math.min(2, boost), fierce ? 0xff9a5e : 0xffe0b0, 0.8);
       if (fierce) this._spawnSpokes(d, h, 0.24 + 0.1 * p, 0xffffff, 0.6);
       this._spawnWave(d, h, (0.12 + 0.05 * p) * boost, 0.18, 0.7, 0xffffff);
-      // 具象化拳击：一轮导弹从轨道砸向落点（连拳 = 连续炮击）
-      if (spawnAttack) this.attack.barrage({
-        dir: d,
-        power: p,
-        count: 2 + Math.round(3 * p),
-        boost: Math.min(1.8, boost),
-        spread: 0.07 + 0.05 * p,
-      });
+      // 具象化拳击：无飞行回调的旧路径补一记拳头（正常走两阶段时 spawnAttack=false）
+      if (spawnAttack) this.attack.fist({ dir: d, power: p, boost: Math.min(1.8, boost) });
     }
 
     this._grid = null;

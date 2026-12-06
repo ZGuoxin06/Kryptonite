@@ -54,6 +54,7 @@ const runOnce = (skill) => p.evaluate(`(async () => {
       weapons: a.missiles.filter(m => m.active).length
         + a.waves.filter(w => w.active).length
         + a.palms.filter(s => s.active).length
+        + (a.fists ? a.fists.filter(s => s.active).length : 0)
         + a.lasers.filter(l => l.active).length,
       pending: g.skills.pending.length,
       ttl: g.skills.pending[0] ? +g.skills.pending[0].ttl.toFixed(2) : null,
@@ -88,8 +89,8 @@ for (const skill of ['punch', 'slash', 'boom']) {
 // ---- 兜底：特效层吞掉回调，破坏仍必须放出且只放一次 ----
 await p.evaluate(`(() => {
   const g = window.__game;
-  window.__origBarrage = g.fx.attack.barrage;
-  g.fx.attack.barrage = () => {}; // 故意不回调 onHit
+  window.__origBarrage = g.fx.attack.fist;
+  g.fx.attack.fist = () => {}; // 故意不回调 onHit，验证 ttl 兜底
   return true;
 })()`);
 const fallback = await p.evaluate(`(async () => {
@@ -115,7 +116,7 @@ check('兜底: 计时确实在推进', fallback.tickCount > 5 && fallback.ttlLas
 check('兜底: 超时后破坏放出', fallback.end.craters > 0, '');
 check('兜底: 只结算一次', fallback.impacts.length === 1, '');
 check('兜底: 队列清空', fallback.end.pending === 0, '');
-await p.evaluate(`(() => { window.__game.fx.attack.barrage = window.__origBarrage; return true; })()`);
+await p.evaluate(`(() => { window.__game.fx.attack.fist = window.__origBarrage; return true; })()`);
 
 // ---- 蓄力徽标布局（补完上次未看的调试）----
 await p.evaluate(`(()=>{ window.__h = setInterval(()=>window.__game.previewCharge({skill:'slash',progress:0.72}), 60); return true; })()`);

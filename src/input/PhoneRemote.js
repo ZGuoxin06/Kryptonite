@@ -8,8 +8,8 @@ import { decodeGradeFromPower, encodeGradeInPower, gradeFromForce, strikeFor } f
  * 只读取鼠标当前瞄准方向，不拦截任何鼠标事件。
  */
 const STALE_MS = 4000;
-// 连发通道：拳击 / 掌击没有攻击间隔，这里只做“防同帧重复”的最小防抖
-const GAP = { punch: 55, slash: 70, boom: 50, laser: 90, stack: 40, charge: 0 };
+// 连发通道：只做“防同帧重复”的最小防抖，尽量跟手（越短连击越快）
+const GAP = { punch: 24, slash: 34, boom: 28, laser: 45, stack: 26, charge: 0 };
 
 export class PhoneRemote {
   constructor(game) {
@@ -74,7 +74,7 @@ export class PhoneRemote {
     this.panel.onPhone(phoneId);
     this.panel.setBridge(true);
     this.game.hud.setSource('手机体感', true);
-    this.game.hud.setHint('手机已连接，推 = 拳 · 横挥 = 斩 · 回收 = 爆');
+    this.game.hud.setHint('手机已连接 · 全部从正面出招 · 推=拳 · 横挥=斩 · 回收=爆 · 竖指=激光');
     this.usingPhoneSource = true;
   }
 
@@ -127,8 +127,9 @@ export class PhoneRemote {
     const power = Math.min(1, Math.max(speedPower, force * 0.95));
     const charge = Math.min(1, Math.max(0, Number(action.charge) || (kind === 'slash' ? force : 0)));
     const game = this.game;
-    // 一阳指沿屏幕中心打；其余技能跟随指针
-    const dir = kind === 'laser' ? (game.centerAimDir() || game.pointer.pointerDir()) : game.pointer.pointerDir();
+    // 所有手势招式一律从屏幕正面打：中心射线命中的球面；没对准就不发。
+    const dir = game.centerAimDir();
+    if (!dir) return;
 
     if (kind === 'stack') {
       const before = game.ledger.get('surface');
@@ -142,7 +143,7 @@ export class PhoneRemote {
     this.pending = { phoneId, skill: kind, grade: strike.grade.id };
     game.cast(kind, dir, power, kind !== 'slash', {
       grade: strike.grade.id, force, charge, phoneId, reportGrade: strike.grade.id,
-      tilt: kind === 'laser',
+      tilt: kind === 'laser', gesture: true,
     });
   }
 

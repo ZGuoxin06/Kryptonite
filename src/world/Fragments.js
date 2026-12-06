@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FRAGMENT_PHYSICS, IMPACT_FEEDBACK, ORBIT_GRAVITY, PLANET_RADIUS, SURFACE_CRUST } from '../core/config.js';
 
+
 /** 破坏产生的缺口，等待小人修补 */
 export class Crater {
   constructor(dir, radius, depth) {
@@ -557,6 +558,7 @@ export class Fragments {
           if (f.groundTime > 0.35) {
             f.grounded = false;
             f.resting = true;
+            f.landedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
             vel.set(0, 0, 0);
             // 停稳即可被捡：这块原来直接 continue，跳过了下面的 fly→orbit 切换，
             // 结果提前落定的碎石永远停在 fly 相，小人的 claimable() 一直看不到它们。
@@ -725,6 +727,7 @@ export class Fragments {
       solid: true,
       ownsMaterial: false,
       resting: true,
+      landedAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       grounded: false,
       groundTime: 0,
       claimed: !!opts.claimed,

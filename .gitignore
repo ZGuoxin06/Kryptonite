@@ -30,3 +30,13 @@ tests/out/
 
 # 本地整理归档（历史备份、证书备份、临时日志）
 _archive/
+
+# 公网隧道二进制（平台相关，按需自行下载）
+tools/cloudflared.exe
+
+# 临时端到端验证脚本
+tests/_rework_verify.mjs
+
+# 临时视觉验证脚本
+tests/_spawn_visual.mjs
+tests/_trench_side.mjs

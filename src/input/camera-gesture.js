@@ -3,10 +3,11 @@
  * cam-v3：围绕「真人一定能触发」重写判定，先灵敏度、后细腻度。
  *
  * 输入为 MediaPipe Hand Landmarker 的 21 个归一化手部 landmark（无 visibility 字段）。
- * 三招：
+ * 四招：
  *   ① 握拳朝屏幕推 → punch（导弹连击），推近速度 → power
  *   ② 张掌朝屏幕推 → boom（如来神掌），推近速度 → power
  *   ③ 竖起一根手指指向屏幕 → laser（一阳指），激光贯穿星球
+ *   ④ 拇指食指先捏合再捏开 → slash（斩击），张开速度 → power
  *
  * 关键设计（对应真机「识别到手但没反应」的排查结论）：
  *  - 手部尺寸用 21 点 2D 包围盒对角线（最稳）；z 仅作辅助证据。
@@ -25,15 +26,16 @@ export const HAND_DEFAULTS = {
   minDt: 0.05,         // 参考窗最小时间跨度（秒）
 
   // —— 推近 → punch / boom（握拳=拳击，张掌=如来神掌） ——
-  pushStart: 0.3,      // 推近指标起势阈值（相对速度 1/s）
-  pushStrong: 0.95,    // 强推直接出手，不等收招
+  pushStart: 0.28,     // 推近指标起势阈值（相对速度 1/s）
+  pushStrong: 0.85,    // 强推直接出手，不等收招
   pushDisarm: 0.16,    // 收招阈值
-  quietFrames: 2,      // 连续多少帧低于收招阈值算推拳结束（越小越跟手）
-  minPushMs: 60,
-  maxPushMs: 600,
-  // 连续攻击：拳击 / 掌击都没有攻击间隔，这里只留最小防重（同一推力不重复触发）
-  punchCooldownMs: 70,
-  punchSuppressMs: 90, // 出手后的最小防抖，快速回拳会立刻接上下一发
+  quietFrames: 1,      // 连续多少帧低于收招阈值算推拳结束（越小越跟手）
+  minPushMs: 40,
+  maxPushMs: 420,
+  // 连续攻击：拳击 / 掌击都没有攻击间隔；强推 ~130ms 即可出手，快回拳立刻接下一发
+  strongFireMs: 130,   // 强推最短等待（旧 260ms 太肉）
+  punchCooldownMs: 40,
+  punchSuppressMs: 45, // 出手后的最小防抖，快速回拳会立刻接上下一发
   zWeight: 0.9,        // z 逼近在读近指标里的权重
   powerMin: 0.4,       // 力度映射：指标 0.4 → 最低力度
   powerMax: 2.2,       // 指标 2.2 → 满力度
@@ -54,8 +56,16 @@ export const HAND_DEFAULTS = {
   // —— 一阳指 ——
   pointRatio: 1.18,      // 指尖到腕 > 指根到腕 × 该值 → 该指伸直
   oneFingerOthers: 3,    // 其余三指蜷曲才算“竖一根”
-  laserHoldMs: 150,      // 竖指保持这么久就发激光（不用非要推）
-  laserCooldownMs: 180,  // 两次一阳指最短间隔
+  laserHoldMs: 90,       // 竖指保持这么久就发激光（不用非要推）
+  laserCooldownMs: 110,  // 两次一阳指最短间隔
+
+  // —— 捏开 → 斩击 ——
+  // 拇指尖(4)与食指尖(8)的距离 / 掌尺寸：捏合很小、张开变大。
+  pinchClose: 0.45,       // 低于该比值算“捏合”，进入待发状态
+  pinchOpen: 1.0,         // 从捏合张开超过该比值 → 释放斩击
+  pinchHoldMs: 45,        // 捏合保持这么久才 arm，避免瞬间抖动误触
+  pinchCooldownMs: 110,   // 两次捏开最短间隔
+  pinchSuppressLaserMs: 150, // 捏开后短暂抑制一阳指（张开瞬间食指会伸直）
 };
 
 const FINGERS = [
@@ -192,6 +202,22 @@ export function isOneFinger(lms, opts = HAND_DEFAULTS) {
   return curled >= opts.oneFingerOthers;
 }
 
+/**
+ * 捏合比值：拇指尖(4)到食指尖(8)的 3D 距离 / 掌尺寸（腕→中指指根）。
+ * 捏在一起时接近 0，张开时明显变大；用掌尺寸归一化，手远近都能用。
+ */
+export function pinchRatio(lms) {
+  if (!lms || lms.length < 21) return Infinity;
+  const thumb = lms[4];
+  const index = lms[8];
+  const wrist = lms[0];
+  const mcp = lms[9];
+  if (!thumb || !index || !wrist || !mcp) return Infinity;
+  const d = Math.hypot(thumb.x - index.x, thumb.y - index.y, (thumb.z || 0) - (index.z || 0));
+  const palm = Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y, (mcp.z || 0) - (wrist.z || 0));
+  return d / Math.max(palm, 1e-3);
+}
+
 /** 旧版接口保留：速度向量 → 是否朝镜头推（新逻辑改用 metric，不再单看 z） */
 export function isForwardPush(vx, vy, vz, sizeRate = 0) {
   const lateral = Math.hypot(vx, vy);
@@ -210,6 +236,7 @@ export class HandGestureTracker {
     this.lastPunch = -Infinity;
     this.lastBoom = -Infinity;
     this.lastLaser = -Infinity;
+    this.lastSlash = -Infinity;
     this.lastT = 0;
   }
 
@@ -218,6 +245,7 @@ export class HandGestureTracker {
     this.lastPunch = -Infinity;
     this.lastBoom = -Infinity;
     this.lastLaser = -Infinity;
+    this.lastSlash = -Infinity;
     this.lastT = 0;
   }
 
@@ -256,6 +284,8 @@ export class HandGestureTracker {
       pushActive: !!(st.push && st.push.active),
       latched: !!st.boomLatched,
       size: st.size || 0,
+      pinchRatio: st.pinch ? st.pinch.ratio : Infinity,
+      pinchArmed: !!(st.pinch && st.pinch.armed),
     };
   }
 
@@ -281,6 +311,7 @@ export class HandGestureTracker {
         fistSince: 0,
         boomLatched: false,
         openSince: 0,
+        pinch: { armed: false, since: 0, releaseT: 0, releaseFrom: 0, ratio: Infinity },
         push: { active: false, startT: 0, peak: 0, quiet: 0, suppressUntil: 0 },
       };
       this.hands.set(id, st);
@@ -340,14 +371,55 @@ export class HandGestureTracker {
     st.lastPalm = openPalm;
     st.lastOneFinger = oneFinger;
     st.lastCurled = curled;
+
+    // —— ④ 捏开 → 斩击 ——
+    // 拇指食指捏合（ratio 小）保持一小会儿进入 armed；随后张开（ratio 大）释放一次。
+    // 张开速度 → power：弹得越快力感越猛。手贴边缘时不判定，避免入画误触。
+    const pinch = st.pinch;
+    const pr = pinchRatio(lms);
+    pinch.ratio = pr;
+    let slashMove = null;
+    if (pr <= o.pinchClose) {
+      // 捏合：记录起点与捏合瞬间的尺寸（供张开速度用）
+      if (!pinch.since) pinch.since = t;
+      if (!pinch.armed && t - pinch.since >= o.pinchHoldMs) pinch.armed = true;
+    } else if (pinch.armed && pr >= o.pinchOpen) {
+      // 从捏合张开到越过阈值 → 释放
+      const held = Math.max(1, t - pinch.since);
+      const speed = clamp((pr - o.pinchClose) / (held / 1000), o.powerMin, o.powerMax);
+      pinch.armed = false;
+      pinch.since = 0;
+      if (!touchEdgePending(lms, o) && t - this.lastSlash >= o.pinchCooldownMs) {
+        this.lastSlash = t;
+        // 张开这一帧食指会伸直，短暂屏蔽一阳指 + 推拳，避免一鱼两吃
+        st.push.active = false;
+        st.push.suppressUntil = t + o.pinchSuppressLaserMs;
+        slashMove = {
+          skill: 'slash',
+          power: powerFromSpeed(speed, o),
+          speed,
+          hand: id,
+        };
+      }
+    }
+    // 张到一半又捏回去 / 手指散开：复位 armed，等下一次完整捏合
+    if (pr > o.pinchClose && pr < o.pinchOpen && !slashMove) {
+      pinch.armed = false;
+      pinch.since = 0;
+    }
+
     if (!oneFinger) {
       st.pointSince = 0;
       st.laserLatched = false;
     } else if (!st.pointSince) {
       st.pointSince = t;
     }
+    if (slashMove) return slashMove;
+
+    // 捏开后的一小段窗口内不射激光（张开瞬间食指伸直 + 其余指蜷曲会像一阳指）
+    const pinchLaserGuard = t - this.lastSlash < o.pinchSuppressLaserMs;
     // —— 一阳指：竖起食指指向屏幕，保持一小会儿就射一次，松指复位后可再射 ——
-    if (oneFinger && !st.laserLatched && !touchEdgePending(lms, o)
+    if (!slashMove && !pinchLaserGuard && oneFinger && !st.laserLatched && !touchEdgePending(lms, o)
       && t - st.pointSince >= o.laserHoldMs && t - this.lastLaser >= o.laserCooldownMs) {
       st.laserLatched = true;
       this.lastLaser = t;
@@ -369,8 +441,9 @@ export class HandGestureTracker {
     const P = st.push;
     const touchEdge = box.minX < EDGE_MARGIN || box.maxX > 1 - EDGE_MARGIN || box.minY < EDGE_MARGIN || box.maxY > 1 - EDGE_MARGIN;
     if (!P.active) {
-      const warmed = t - st.since >= 120; // 手刚入画的两三帧不判推，防“伸进来”被当成推拳
-      if (warmed && !touchEdge && t >= P.suppressUntil && metric >= o.pushStart) {
+      const warmed = t - st.since >= 70; // 手刚入画的一两帧不判推，防“伸进来”被当成推拳
+      const pinchingGuard = pinch.armed || pr <= o.pinchClose; // 捏合准备阶段不混进推拳
+      if (warmed && !touchEdge && !pinchingGuard && t >= P.suppressUntil && metric >= o.pushStart) {
         P.active = true;
         P.startT = t;
         P.peak = metric;
@@ -386,8 +459,8 @@ export class HandGestureTracker {
     const elapsed = t - P.startT;
     if (elapsed < o.minPushMs) return null;
 
-    // 强推：约 300ms 后不必等收招，直接出手（真人推掌反馈要快）
-    const strongNow = P.peak >= o.pushStrong && elapsed >= 260;
+    // 强推：不必等收招，达到阈值就出手（真人推掌反馈要快）
+    const strongNow = P.peak >= o.pushStrong && elapsed >= o.strongFireMs;
     const released = P.quiet >= o.quietFrames || elapsed >= o.maxPushMs;
     if (!strongNow && !released) return null;
 

@@ -9,7 +9,7 @@
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -19,6 +19,23 @@ let root = resolve(process.cwd());
 let httpPort = 0;
 let httpsPort = 0;
 let httpsReady = false;
+
+// 公网隧道地址会过期：每次探测并缓存 60s，失效就不再发给手机面板。
+const tunnelCache = new Map();
+async function tunnelAlive(url) {
+  const now = Date.now();
+  const hit = tunnelCache.get(url);
+  if (hit && now - hit.t < 60000) return hit.ok;
+  let ok = false;
+  try {
+    const res = await fetch(`${url}/phone.html`, { signal: AbortSignal.timeout(3000) });
+    ok = res.ok;
+  } catch {
+    /* 隧道不可达 */
+  }
+  tunnelCache.set(url, { t: now, ok });
+  return ok;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -128,18 +145,28 @@ function findOpenssl() {
 function ensureCerts(dir) {
   const keyPath = join(dir, 'dev-key.pem');
   const certPath = join(dir, 'dev-cert.pem');
-  if (existsSync(keyPath) && existsSync(certPath)) {
-    return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
-  }
-
+  const sanPath = join(dir, 'dev-san.txt');
+  const ips = [...new Set(['127.0.0.1', ...lanIps()])];
+  const san = [...ips.map((ip) => `IP:${ip}`), 'DNS:localhost'].join(',');
   const openssl = findOpenssl();
-  if (!openssl) {
+
+  // 证书存在且 SAN 覆盖当前局域网 IP 才复用；换网络后必须重签，否则手机会报证书不匹配。
+  if (existsSync(keyPath) && existsSync(certPath)) {
+    try {
+      if (existsSync(sanPath) && readFileSync(sanPath, 'utf8').trim() === san) {
+        return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
+      }
+    } catch {
+      /* 读不到就重签 */
+    }
+    if (!openssl) {
+      console.warn('[kryptonite] 证书 SAN 不含当前局域网 IP，且未找到 openssl：手机 HTTPS 可能报证书不匹配。');
+      return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
+    }
+  } else if (!openssl) {
     console.warn('[kryptonite] 未找到 openssl：HTTPS 未启动。可把自签证书放到 certs/dev-key.pem & certs/dev-cert.pem 后重启。');
     return null;
   }
-
-  const ips = [...new Set(['127.0.0.1', ...lanIps()])];
-  const san = [...ips.map((ip) => `IP:${ip}`), 'DNS:localhost'].join(',');
   try {
     mkdirSync(dir, { recursive: true });
   } catch {
@@ -158,6 +185,7 @@ function ensureCerts(dir) {
       ],
       { stdio: 'pipe', timeout: 30000 },
     );
+    writeFileSync(sanPath, san);
     console.log(`[kryptonite] 已生成自签证书 → certs/dev-cert.pem（SAN: ${san}）`);
     return { key: readFileSync(keyPath), cert: readFileSync(certPath) };
   } catch (err) {
@@ -301,6 +329,7 @@ async function handleApi(req, res, url) {
     } catch {
       /* 未启用隧道时保持局域网方案 */
     }
+    if (publicUrl && !(await tunnelAlive(publicUrl))) publicUrl = '';
     sendJson(res, 200, { ok: true, ips, preferred, https: httpsReady, httpsPort, publicUrl });
     return;
   }
@@ -449,7 +478,8 @@ export function startServer({
       httpsServer.listen(preferredHttpsPort, host, () => {
         httpsReady = true;
         httpsPort = httpsServer.address().port;
-        log(`[kryptonite] https → https://<局域网 IP>:${httpsPort}/phone.html  (手机体感；自签证书需手动信任)`);
+        const ip = lanIps().find((x) => x.startsWith('192.168.')) || lanIps()[0] || '127.0.0.1';
+        log(`[kryptonite] https → 手机手柄 https://${ip}:${httpsPort}/phone.html  (首次需「高级 → 继续前往」)`);
         resolvePromise(result);
       });
     });
