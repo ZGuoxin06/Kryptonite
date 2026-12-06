@@ -109,7 +109,7 @@ export const SKILLS = {
   // 拳击：一拳砸出明显坑，深度/半径都比旧版大，连打能把地面锤穿
   punch: { label: '拳击', cooldown: 0.05, clayCost: 8, fragments: 10, radius: 0.20, depth: 0.16, impulse: 1.0 },
   // 斩击：沿一条线挖出深沟，depth 是沟核心深度（另有一条更窄更深的中心槽）
-  slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.075, depth: 0.34, impulse: 0.9 },
+  slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.125, depth: 0.34, impulse: 0.9 },
   // 爆炸默认走点状笔刷 0.001（不受全局 0.09 影响），手动调过滑块后改听滑块
   boom: { label: '爆炸', cooldown: 0.1, clayCost: 40, fragments: 30, radius: 0.4, depth: 0.26, impulse: 2.6, brush: 0.001 },
   // 一阳指：细如指尖的贯穿激光，前后各打穿一个孔

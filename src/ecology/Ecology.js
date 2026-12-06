@@ -17,6 +17,7 @@ import {
 } from '../core/config.js';
 import { EJECTA } from '../fx/ejectaMath.js';
 import { ANIMAL_KINDS, createAnimal } from './Animals.js';
+import { SpawnFx } from './SpawnFx.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
 const _up = new THREE.Vector3();
@@ -147,6 +148,8 @@ export class Ecology {
     this.planet = planet;
     this.craters = craters;
     this.group = new THREE.Group();
+    // 物件出现特效（光圈 + 柔光池）：跟落成缩放同步，按物件尺寸 / 颜色区分
+    this.spawnFx = new SpawnFx(this.group);
     this.value = 0;
     this.integrity = 1;
     this.trees = [];
@@ -247,6 +250,7 @@ export class Ecology {
 
   update(dt) {
     this.time += dt;
+    this.spawnFx.update(dt);
 
     for (const t of this.trees) this.pose(t);
     for (const m of this.farms) this.pose(m);
@@ -408,12 +412,14 @@ export class Ecology {
     if (task.kind === 'farm') {
       const farm = this.createFarm();
       this.attach(farm, task.dir, FARM_LIFT);
+      this._spawnFx(farm, task.dir, FARM_SIZE * 0.6, 0xd4b06a);
       this.farms.push(farm);
       // 田一落成，田边就有了牲口（有概率空着）
       this.populateFarm(task.dir);
     } else if (task.kind === 'house') {
       const house = this.createHouse();
       this.attach(house, task.dir, HOUSE_LIFT);
+      this._spawnFx(house, task.dir, HOUSE_HEIGHT * 0.8, 0xe8a878);
       this.houses.push(house);
     } else if (task.kind === 'river') {
       this.createRiver();
@@ -451,6 +457,7 @@ export class Ecology {
     const crown = 0.88 + Math.random() * 0.3;
     leaves.scale.set(crown, 1, crown);
     tree.userData.born = this.time;
+    this._spawnFx(tree, spot, TREE_HEIGHT * tree.userData.targetScale * 0.45, 0x7fd08a);
 
     this.trees.push(tree);
     this.bus.emit('build', { kind: 'tree' });
@@ -487,6 +494,7 @@ export class Ecology {
     const spot = offsetDir(home, ANIMAL_HOME * (0.55 + Math.random() * 0.4), Math.random() * Math.PI * 2);
     const animal = createAnimal(kind);
     this.attach(animal, spot, ANIMAL_LIFT);
+    this._spawnFx(animal, spot, 0.13, 0xd8c8a0);
 
     const u = animal.userData;
     u.homeDir = home;
@@ -1172,6 +1180,9 @@ export class Ecology {
     const river = this.buildRiverMesh(path);
     this.rivers.push(river);
     if (!this.river) this.river = river;
+    // 河不是 attach 出来的，单独补出现特效：从源头冒一圈蓝光
+    const src = path[0];
+    if (src) this._spawnFx({ position: src.clone().multiplyScalar(this.planet.surfaceRadius(src)) }, src, RIVER.wide * 1.3, 0x6fc8e8);
     return river;
   }
 
@@ -1397,6 +1408,7 @@ export class Ecology {
 
     // 山脚略埋进地表（负 lift），否则平地边缘会露出一圈缝
     this.attach(g, dir, -0.02 * S);
+    this._spawnFx(g, dir, VOLCANO.baseR, 0xff8a5c);
     g.userData.targetScale = 1;
     this.volcano = g;
     this.volcanoSmoke = 0;
@@ -1473,6 +1485,12 @@ export class Ecology {
     this.group.add(obj);
   }
 
+  /** 物件出现的那一圈光：半径按物件实际尺寸走，颜色按类别区分 */
+  _spawnFx(obj, dir, radius, color) {
+    if (!this.spawnFx || !obj) return;
+    this.spawnFx.spawn(obj.position, this._surfaceNormal(dir), radius, color);
+  }
+
   /** 落成动画：约 0.45 秒从 0.01 弹到目标尺寸 */
   pose(obj) {
     // 已经被掀飞的物件由 updateFlight 接管姿势，这里不能再按落成动画压缩放
@@ -1484,6 +1502,7 @@ export class Ecology {
   }
 
   reset() {
+    this.spawnFx.clear();
     for (const t of this.trees) this.group.remove(t);
     for (const f of this.farms) this.group.remove(f);
     for (const h of this.houses) this.group.remove(h);
