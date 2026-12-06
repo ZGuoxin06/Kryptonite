@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import { FRAGMENT_PHYSICS, IMPACT_FEEDBACK, ORBIT_GRAVITY, PLANET_RADIUS, SURFACE_CRUST } from '../core/config.js';
 
-/** 落地后留在地上、可被小人搬走的停留时间（ms）：太短会"落地即消失" */
-const FRAGMENT_LINGER_MS = 2200;
 
 /** 破坏产生的缺口，等待小人修补 */
 export class Crater {
