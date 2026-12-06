@@ -806,7 +806,15 @@ export class MinionSystem {
     // 记账比真实抬升快 2 倍多：坑只填了四成就被判为填平并从列表删掉，
     // 完整度（按真实地表采样）也就永远涨不回来。
     const h0 = planet.heightAt(crater.dir);
-    if (!Number.isFinite(crater.baseHeight)) crater.baseHeight = h0 + Math.max(0, crater.depth);
+    if (!Number.isFinite(crater.baseHeight)) {
+      // 必须用星球自带的未破坏基准，不能用「当前高度 + crater.depth」反推：
+      // 挖掘时 deform 把衰减量化成 1/8 台阶，heightAt 双线性插值后坑心真实落差
+      // 只有名义深度的 ~77%（实测 boom 名义 1.053 → 真实 0.808）。
+      // 用名义深度推基准会虚高 0.245，小人一直填到假基准，地表就鼓出一个包。
+      crater.baseHeight = typeof planet.baseHeightAt === 'function'
+        ? planet.baseHeightAt(crater.dir)
+        : h0 + Math.max(0, crater.depth);
+    }
     const remaining = Math.max(0, crater.baseHeight - h0);
     crater.depth = remaining;
     if (!(crater.initialDepth > 0)) crater.initialDepth = Math.max(1e-4, remaining);

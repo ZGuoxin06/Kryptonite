@@ -1,4 +1,4 @@
-import { BRUSH, ECO_TREE_INTEGRITY, TIME } from '../core/config.js';
+import { BRUSH, ECO_TREE_INTEGRITY, TIME, skillBrush } from '../core/config.js';
 
 /** 完整度状态：阈值见 Hud#setIntegrity */
 const INTEGRITY_LABEL = {
@@ -63,6 +63,11 @@ export class Hud {
       });
     });
 
+    // 当前技能决定笔刷显示：部分技能（爆炸/一阳指）有专属默认笔刷，
+    // 圆点必须画它真正生效的角度，否则会出现“显示中等圆、实际针眼坑”的错位。
+    const onBtn = document.querySelector('.skill.on');
+    this.activeSkill = (onBtn && onBtn.dataset.skill) || 'punch';
+
     // @deprecated 视觉占位：捏/砸/看尚未接入玩法状态，实际动作由输入通道决定。
     // 保留协作者 UI 意图，待 W5 决定接模式机或移除；不在本次接口清理中删 UI。
     this.modeButtons = Array.from(document.querySelectorAll('.mode'));
@@ -95,16 +100,30 @@ export class Hud {
     document.querySelector('#btn-reset').addEventListener('click', handlers.onReset);
   }
 
+  /**
+   * 笔刷显示。滑块是“全局角度”，但圆点/读数要画当前技能真正生效的笔刷：
+   * 爆炸默认 0.001（针眼）、一阳指 0.012，都远小于滑块值；若不区分，
+   * 就会出现“圆点显示中等、砸下去却是针眼”的错位。手动调过滑块后所有技能
+   * 都跟随滑块（skillBrush 内部已处理），此时圆点与滑块自然重新一致。
+   */
   setBrush(angle) {
     const a = Number(angle);
-    if (this.brushVal) this.brushVal.textContent = a.toFixed(3);
+    const effective = skillBrush(this.activeSkill);
+    // 读数显示全局角度（拖动的就是它）；专属笔刷技能在旁边标注实际生效值
+    if (this.brushVal) {
+      const own = skillBrush(this.activeSkill);
+      this.brushVal.textContent = Math.abs(own - a) > 1e-6
+        ? `${a.toFixed(3)} · ${this.activeSkill === 'boom' ? '爆' : '指'}${own.toFixed(3)}`
+        : a.toFixed(3);
+    }
     // 键盘 / 滚轮改动笔刷时滑块也跟着走（程序赋值不会触发 input 事件）
     if (this.brushRange && Number(this.brushRange.value) !== a) this.brushRange.value = String(a);
-    // HUD 小圆点同步缩放，即使指针不在星球上也能看到当前笔刷尺寸
+    // HUD 小圆点画实际生效笔刷，和坑口同源
     if (this.brushDot) {
-      const size = 8 + (a / 0.32) * 20;
+      const size = 6 + (effective / 0.32) * 22;
       this.brushDot.style.width = `${size}px`;
       this.brushDot.style.height = `${size}px`;
+      this.brushDot.title = `当前技能「${this.activeSkill}」实际笔刷 ${effective.toFixed(3)} rad`;
     }
   }
 
@@ -243,6 +262,9 @@ export class Hud {
 
   activateSkill(skill) {
     for (const [key, btn] of this.skillButtons) btn.classList.toggle('on', key === skill);
+    // 切招要立刻重画笔刷圆点：爆炸的点状笔刷和拳击的常规笔刷显示尺寸不同
+    this.activeSkill = skill;
+    this.setBrush(BRUSH.angle);
   }
 
   hideIntro() {

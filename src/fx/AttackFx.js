@@ -804,10 +804,11 @@ export class AttackFx {
     }
   }
 
-  palm({ dir, power = 0.8, boost = 1, onHit = null }) {
+  palm({ dir, power = 0.8, boost = 1, size = 1, onHit = null }) {
     const d = dir.clone().normalize();
     const p = clamp(power, 0.3, 1);
     const b = clamp(boost, 0.8, 2.2);
+    const ss = clamp(Number(size) || 1, 0.32, 1.8); // 笔刷/力度 → 武器本体尺寸
     const slot = this.palms.find((q) => !q.active) || this.palms[0];
     const s = slot;
 
@@ -821,7 +822,7 @@ export class AttackFx {
     s.from.copy(d).applyAxisAngle(tilt, 0.28).normalize()
       .multiplyScalar(PLANET_RADIUS + h + (0.62 + 0.16 * p) * PLANET_RADIUS);
     // 掌要比星球小一圈才读得出“手”：太大就只剩一片橙色铺满屏幕
-    s.size = (0.72 + 0.34 * p) * Math.min(1.2, b);
+    s.size = (0.72 + 0.34 * p) * Math.min(1.2, b) * ss;
     s.power = clamp(p * b, 0.35, 1.2);
     s.life = 0.46 + this.rng() * 0.08;
     s.age = 0;
@@ -1013,10 +1014,11 @@ export class AttackFx {
   }
 
   /** 一次拳击 → 一记具象拳头从上方砸向落点（命中帧回调 onHit，时序不变） */
-  fist({ dir, power = 0.7, boost = 1, onHit = null }) {
+  fist({ dir, power = 0.7, boost = 1, size = 1, onHit = null }) {
     const d = dir.clone().normalize();
     const p = clamp(power, 0.3, 1);
     const b = clamp(boost, 0.8, 2.2);
+    const ss = clamp(Number(size) || 1, 0.32, 1.8); // 笔刷/力度 → 武器本体尺寸
     const s = this.fists.find((q) => !q.active) || this.fists[0];
     // 池满被迫复用时，不能把上一拳还没结算的破坏吞掉
     if (s.active && s.onHit) {
@@ -1033,7 +1035,7 @@ export class AttackFx {
     const tilt = this._scatter(d, Math.PI / 2);
     s.from.copy(d).applyAxisAngle(tilt, 0.26).normalize()
       .multiplyScalar(PLANET_RADIUS + h + (0.66 + 0.18 * p) * PLANET_RADIUS);
-    s.size = (0.78 + 0.36 * p) * Math.min(1.25, b);
+    s.size = (0.78 + 0.36 * p) * Math.min(1.25, b) * ss;
     s.power = clamp(p * b, 0.35, 1.2);
     s.life = 0.3 + this.rng() * 0.08; // 拳比掌快，连打才跟手
     s.age = 0;
@@ -1234,21 +1236,23 @@ export class AttackFx {
         entryRingMat: entryRing.material, exitRingMat: exitRing.material,
         ringAge: 0,
         active: false, age: 0, life: 0.62, hit: false,
-        width: 0.04, power: 0.8, onHit: null,
+        width: 0.04, sizeScale: 1, power: 0.8, onHit: null,
         dir: new THREE.Vector3(),
       });
     }
   }
 
   /** 一束激光从入射侧贯穿到背面：命中帧在光束到达背面时结算 */
-  laser({ dir, power = 0.8, boost = 1, onHit = null }) {
+  laser({ dir, power = 0.8, boost = 1, size = 1, onHit = null }) {
     const d = dir.clone().normalize();
     const p = clamp(power, 0.3, 1);
     const b = clamp(boost, 0.8, 2.4);
+    const ss = clamp(Number(size) || 1, 0.32, 1.8); // 笔刷/力度 → 光束粗细
     const l = this.lasers.find((x) => !x.active) || this.lasers[0];
     l.dir.copy(d);
     l.power = clamp(p * b, 0.35, 1.2);
-    l.width = (0.013 + 0.014 * p) * WORLD_SCALE * Math.min(1.4, b);
+    l.sizeScale = ss;
+    l.width = (0.013 + 0.014 * p) * WORLD_SCALE * Math.min(1.4, b) * ss;
     l.age = 0;
     l.life = 0.58;
     l.hit = false;
@@ -1311,10 +1315,10 @@ export class AttackFx {
       // 入射蓄势：头几帧亮点快速闪烁，然后稳定
       const charge = k < 0.1 ? 0.45 + 0.55 * Math.abs(Math.sin(k * 90)) : 1;
       l.entryMat.opacity = (0.5 + 0.45 * Math.min(1, k * 6)) * charge;
-      l.entry.scale.setScalar((0.25 + 0.16 * Math.min(1, k * 6)) * WORLD_SCALE);
+      l.entry.scale.setScalar((0.25 + 0.16 * Math.min(1, k * 6)) * WORLD_SCALE * l.sizeScale);
       if (k >= 0.36) {
         l.exitMat.opacity = 0.55 * tailFade;
-        l.exit.scale.setScalar((0.3 + 0.2 * Math.min(1, (k - 0.36) * 8)) * WORLD_SCALE);
+        l.exit.scale.setScalar((0.3 + 0.2 * Math.min(1, (k - 0.36) * 8)) * WORLD_SCALE * l.sizeScale);
       }
       // 命中环：命中帧起向外扩散
       if (l.hit) {
@@ -1322,8 +1326,8 @@ export class AttackFx {
         const rk = l.ringAge / 0.42;
         if (rk < 1) {
           const rs = 1 - (1 - rk) ** 2.4;
-          l.entryRing.scale.setScalar((0.12 + 0.7 * rs) * WORLD_SCALE);
-          l.exitRing.scale.setScalar((0.12 + 0.7 * rs) * WORLD_SCALE);
+          l.entryRing.scale.setScalar((0.12 + 0.7 * rs) * WORLD_SCALE * l.sizeScale);
+          l.exitRing.scale.setScalar((0.12 + 0.7 * rs) * WORLD_SCALE * l.sizeScale);
           const ro = 0.8 * (1 - rk) ** 1.5;
           l.entryRingMat.opacity = ro;
           l.exitRingMat.opacity = ro * 0.9;
