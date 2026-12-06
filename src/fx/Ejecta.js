@@ -108,12 +108,27 @@ export class Ejecta {
     // InstancedMesh 只能挂一个 geometry，所以每种变体各一个实例网格，共用材质与调色板。
     this.geomVariants = Math.max(1, EJECTA.geomVariants | 0);
     this.perVariant = Math.ceil(EJECTA.poolMax / this.geomVariants);
+    // 一点暖色自发光当作环境反弹光：碎石背光面不会糊成黑块，爆炸烟尘里轮廓更清楚
+    const chunkEmissive = new THREE.Color(0x1c1008);
     this.chunkMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.42, metalness: 0.04, flatShading: true,
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.04,
+      flatShading: true,
+      emissive: chunkEmissive,
+      emissiveIntensity: 0.8,
     });
     // 落地转持久实体时用带颜色的材质（飞行段靠 instanceColor 上色）
     this.materials = CHUNK_COLORS.map(
-      (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.04, flatShading: true }),
+      (color) =>
+        new THREE.MeshStandardMaterial({
+          color,
+          roughness: 0.42,
+          metalness: 0.04,
+          flatShading: true,
+          emissive: chunkEmissive,
+          emissiveIntensity: 0.8,
+        }),
     );
     this.variants = [];
     for (let v = 0; v < this.geomVariants; v += 1) {

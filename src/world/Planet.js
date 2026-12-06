@@ -131,8 +131,8 @@ export class Planet {
     const material = new THREE.MeshStandardMaterial({
       map: clayMap,
       bumpMap: clayMap,
-      bumpScale: 0.3,
-      roughness: 0.93,
+      bumpScale: 0.42, // 加强指压/砂砾的明暗起伏，让近景地表更有"捏过"的手感
+      roughness: 0.9,
       metalness: 0,
       dithering: true,
     });
@@ -141,16 +141,48 @@ export class Planet {
     this.mesh.receiveShadow = true; // 接收碎石在地表投下的影子
     this.mesh.geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), PLANET_RADIUS + 1);
 
-    const halo = new THREE.Mesh(
-      new THREE.SphereGeometry(PLANET_RADIUS * 1.035, 48, 32),
-      new THREE.MeshBasicMaterial({
-        color: '#ffcf9e',
-        transparent: true,
-        opacity: 0.05,
-        side: THREE.BackSide,
-        depthWrite: false,
-      }),
-    );
+    // 大气边缘：菲涅尔渐变（背光面看过去最亮），替代原来一圈均匀的灰雾。
+    // 两层薄壳：内层暖橘（接光方向），外层冷蓝（高空散射），加色叠在星球边缘。
+    const makeAtmosphere = (radius, color, intensity, power) =>
+      new THREE.Mesh(
+        new THREE.SphereGeometry(PLANET_RADIUS * radius, 64, 48),
+        new THREE.ShaderMaterial({
+          uniforms: {
+            glowColor: { value: new THREE.Color(color) },
+            intensity: { value: intensity },
+            power: { value: power },
+          },
+          vertexShader: `
+            varying vec3 vNormal;
+            varying vec3 vView;
+            void main() {
+              vec4 mv = modelViewMatrix * vec4(position, 1.0);
+              vNormal = normalize(normalMatrix * normal);
+              vView = normalize(-mv.xyz);
+              gl_Position = projectionMatrix * mv;
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 glowColor;
+            uniform float intensity;
+            uniform float power;
+            varying vec3 vNormal;
+            varying vec3 vView;
+            void main() {
+              float f = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), power);
+              gl_FragColor = vec4(glowColor, f * intensity);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
+            }
+          `,
+          transparent: true,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.BackSide,
+        }),
+      );
+    const halo = makeAtmosphere(1.035, '#ffb377', 0.5, 3.0);
+    const haloOuter = makeAtmosphere(1.09, '#6fb8ff', 0.3, 3.4);
 
     this.squash = 0;
     this.squashVel = 0;
@@ -209,7 +241,7 @@ export class Planet {
     this._inflight = new Map(); // chunkId -> 派发时间
     this._ready = []; // { id, pos, nor } 已算出、待应用
 
-    this.group.add(this.mesh, halo, this.flash.mesh);
+    this.group.add(this.mesh, halo, haloOuter, this.flash.mesh);
     this.rebuildAll(); // 初始全量构建（一次性，主线程）
     this._initWorker(); // 之后的增量重建走 Worker（不可用则保持主线程模式）
   }

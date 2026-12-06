@@ -106,13 +106,20 @@ function startEdgeViaPowerShell(args) {
   });
 }
 
-export async function launchEdge({ port = 9222 + Math.floor(Math.random() * 500), profileDir, extraArgs = [] } = {}) {
+export async function launchEdge({
+  port = 9222 + Math.floor(Math.random() * 500),
+  profileDir,
+  extraArgs = [],
+  headless = true,
+  headlessGpu = false,
+  windowSize = null,
+} = {}) {
   const autoProfile = !profileDir;
   const profile = profileDir || `${process.env.TEMP}\\krypt_edge_${Date.now()}`;
   const args = [
-    '--headless=new',
-    '--disable-gpu',
-    '--enable-unsafe-swiftshader',
+    ...(headless
+      ? ['--headless=new', ...(headlessGpu ? [] : ['--disable-gpu', '--enable-unsafe-swiftshader'])]
+      : [`--window-size=${windowSize || '1280,800'}`, '--window-position=40,40']),
     '--ignore-certificate-errors',
     '--no-first-run',
     '--no-default-browser-check',

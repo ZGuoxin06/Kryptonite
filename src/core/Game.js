@@ -18,7 +18,7 @@ import { EventBus } from './EventBus.js';
 import { shearProfile } from './shear.js';
 import { Planet } from '../world/Planet.js';
 import { CameraRig } from '../world/CameraRig.js';
-import { createStars } from '../world/Stars.js';
+import { createBackdrop, createStars } from '../world/Stars.js';
 import { Fragments } from '../world/Fragments.js';
 import { SkillSystem } from '../skills/SkillSystem.js';
 import { MinionSystem } from '../minions/MinionSystem.js';
@@ -48,10 +48,11 @@ export class Game {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.06; // 略降曝光：压住极地/冰面的高光泛白，暗部更有层次
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#05070c');
+    // 程序化深空渐变（1024² 贴图），比纯色背景更有纵深；无外部资源、几乎零开销
+    this.scene.background = createBackdrop();
 
     this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 200);
     this.rig = new CameraRig(this.camera);
@@ -224,10 +225,11 @@ export class Game {
   }
 
   addLights() {
-    this.scene.add(new THREE.AmbientLight(0x2a3a52, 1.4));
+    // 主光偏左上前方、补光放右后：让明暗交界落在球面中线，粘土球更立体
+    this.scene.add(new THREE.AmbientLight(0x2a3a52, 0.7));
 
-    const key = new THREE.DirectionalLight(0xfff1de, 2.8);
-    key.position.set(4, 3, 5);
+    const key = new THREE.DirectionalLight(0xfff3e2, 3.35);
+    key.position.set(-4.5, 4.5, 5.5);
     // 只让主光投影：阴影相机紧贴星球+近地轨道，1024 贴图足够小石块的影子
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -242,12 +244,13 @@ export class Game {
     key.shadow.radius = 3; // PCF 软阴影半径：石块影子边缘柔和不死黑
     this.scene.add(key);
 
-    const fill = new THREE.DirectionalLight(0x7fd0ff, 0.9);
-    fill.position.set(-5, -1, -4);
+    const fill = new THREE.DirectionalLight(0x86d4ff, 1.15);
+    fill.position.set(5, -2, -4);
     this.scene.add(fill);
 
-    const rim = new THREE.PointLight(0xff9a6a, 1.2, 24);
-    rim.position.set(0, 2, -6);
+    // 背面暖色轮廓光：让背光边缘有一圈橘色透光，和冷面分开
+    const rim = new THREE.PointLight(0xff9a6a, 1.7, 30);
+    rim.position.set(2, 3, -7);
     this.scene.add(rim);
   }
 

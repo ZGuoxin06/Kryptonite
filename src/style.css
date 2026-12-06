@@ -2,7 +2,7 @@
 :root {
   --stage: #070a10;
   --ink: #e9e3d8;
-  --muted: #8c93a3;
+  --muted: #9aa3b4;
   --line: rgba(255, 255, 255, 0.08);
   --accent: #e0966a;
   --mint: #4e8f7c;
@@ -32,6 +32,16 @@ html, body, #app {
   cursor: crosshair;
 }
 
+/* 轻量暗角：只压画面四角、不参与 WebGL，帮助视线聚焦中间的星球 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+  background: radial-gradient(120% 95% at 50% 42%, rgba(0, 0, 0, 0) 55%, rgba(1, 2, 6, 0.42) 100%);
+}
+
 .hud-top {
   position: absolute;
   top: 0;
@@ -50,8 +60,9 @@ html, body, #app {
   z-index: 10;
 }
 
-.hud-top .label { color: #6f7787; }
-.hud-top .val { color: #d9d2c6; font-variant-numeric: tabular-nums; }
+.hud-top .label { color: #98a1b2; }
+.hud-top .val { color: #e6dfd2; font-variant-numeric: tabular-nums; }
+.hud-top, .hud-bottom { text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65); }
 
 .eco { display: flex; align-items: center; gap: 9px; }
 .eco .bar {
@@ -155,11 +166,11 @@ html, body, #app {
   z-index: 10;
 }
 .hud-bottom .sep { width: 1px; height: 12px; background: var(--line); }
-.hud-bottom .hint { color: #5f6674; }
+.hud-bottom .hint { color: #8b94a6; }
 .hud-bottom button {
   background: none;
   border: 1px solid var(--line);
-  color: #9aa1b0;
+  color: #aeb6c4;
   font-family: var(--mono);
   font-size: 9.5px;
   letter-spacing: 0.1em;
@@ -169,7 +180,7 @@ html, body, #app {
 .hud-bottom button:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.24); }
 /* 笔刷范围控件：堆土 / 挖土 / 所有破坏技能共用 */
 .hud-bottom .brush { display: inline-flex; align-items: center; gap: 6px; }
-.hud-bottom .brush-label { color: #6f7787; }
+.hud-bottom .brush-label { color: #98a1b2; }
 .hud-bottom .brush-val {
   color: #8fcbb8;
   font-family: var(--mono);
@@ -205,7 +216,7 @@ html, body, #app {
   flex: none;
   white-space: nowrap;
 }
-.hud-bottom .timescale-label { color: #6f7787; flex: none; white-space: nowrap; }
+.hud-bottom .timescale-label { color: #98a1b2; flex: none; white-space: nowrap; }
 .hud-bottom .time-val {
   color: #d8b06a;
   font-family: var(--mono);
