@@ -11,6 +11,7 @@
 | `启动游戏.bat` | 网页版 | 已安装 Node.js 18+ |
 | `启动桌面版.bat` | 桌面游戏 | 本地存在 `dist\Kryptonite\Kryptonite.exe` |
 | `启动桌宠.bat` | 桌面宠物 | 已安装 Node.js，首次需联网安装依赖 |
+| `一键更新.bat` | 更新代码 | 已安装 Git，能访问 GitHub |
 
 ### 启动游戏.bat
 
@@ -30,6 +31,13 @@
 - 启动 `desktop-pet` 桌面宠物
 - 首次运行会自动执行 `npm install`，需要联网
 - 桌宠右键菜单：重置星球 / 切换置顶 / 打开游戏 / 退出
+
+### 一键更新.bat
+
+- 自动拉取 `origin/main` 的最新代码
+- 本地有未提交修改时，会先自动 `git stash`，更新后再恢复
+- 如果存在 `dist\Kryptonite`，会把最新源码同步进桌面版
+- 更新完成后，重新启动游戏即可
 
 > 首次运行桌面程序时，Windows 可能弹出 SmartScreen 或防火墙提示，选择「仍要运行 / 允许访问」即可。
 >
