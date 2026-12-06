@@ -27,3 +27,9 @@ tests/out/
 
 # WorkBuddy 本地工作数据（工作日志/备份/临时脚本）
 .workbuddy/
+
+# 公网隧道二进制（平台相关，按需自行下载）
+tools/cloudflared.exe
+
+# 临时端到端验证脚本
+tests/_rework_verify.mjs

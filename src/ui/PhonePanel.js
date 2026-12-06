@@ -96,10 +96,10 @@ export class PhonePanel {
         // 优先级：受信任公网隧道 > 局域网自签 HTTPS > http 兜底
         const tunnel = String((data && data.publicUrl) || '').trim().replace(/\/$/, '');
         const secure = !!(data && data.https === true && Number(data.httpsPort));
-        const port = secure ? `:${data.httpsPort}` : location.port ? `:${location.port}` : '';
+        if (!tunnel && !secure) throw new Error('HTTPS 未就绪');
         const url = tunnel
           ? `${tunnel}/phone.html`
-          : `${secure ? 'https:' : location.protocol}//${ip}${port}/phone.html`;
+          : `https://${ip}:${data.httpsPort}/phone.html`;
         this.urlEl.textContent = url;
         const tipEl = this.root.querySelector('.kp-tip');
         if (tipEl) {
@@ -113,7 +113,8 @@ export class PhonePanel {
         this.imgEl.src = qr.createDataURL(4, 2);
         this.imgEl.alt = `手机打开 ${url}`;
       } catch {
-        this.urlEl.textContent = `${location.origin}/phone.html（二维码不可用）`;
+        // 绝不能给出 http://localhost/phone.html —— 手机打开的是它自己的 localhost，必然连不上。
+        this.urlEl.textContent = 'HTTPS 地址获取失败：请确认服务已启动后刷新页面';
         this.qrBox.classList.add('hide');
       }
     })();

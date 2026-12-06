@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { FRAGMENT_PHYSICS, IMPACT_FEEDBACK, ORBIT_GRAVITY, PLANET_RADIUS, SURFACE_CRUST } from '../core/config.js';
 
+/** 落地后留在地上、可被小人搬走的停留时间（ms）：太短会"落地即消失" */
+const FRAGMENT_LINGER_MS = 2200;
+
 /** 破坏产生的缺口，等待小人修补 */
 export class Crater {
   constructor(dir, radius, depth) {
@@ -557,6 +560,7 @@ export class Fragments {
           if (f.groundTime > 0.35) {
             f.grounded = false;
             f.resting = true;
+            f.landedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
             vel.set(0, 0, 0);
             // 停稳即可被捡：这块原来直接 continue，跳过了下面的 fly→orbit 切换，
             // 结果提前落定的碎石永远停在 fly 相，小人的 claimable() 一直看不到它们。
@@ -725,6 +729,7 @@ export class Fragments {
       solid: true,
       ownsMaterial: false,
       resting: true,
+      landedAt: typeof performance !== 'undefined' ? performance.now() : Date.now(),
       grounded: false,
       groundTime: 0,
       claimed: !!opts.claimed,
@@ -739,7 +744,13 @@ export class Fragments {
   }
 
   claimable() {
-    return this.items.filter((f) => !f.claimed && !f.dead && f.solid !== false && f.phase === 'orbit');
+    // 刚落地的石头先在地上停一会儿，让玩家看得见"掉下来"这件事；
+    // 否则小人抢在落地那一帧就搬走，视觉上石头等于凭空消失。
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return this.items.filter(
+      (f) => !f.claimed && !f.dead && f.solid !== false && f.phase === 'orbit'
+        && now - (f.landedAt ?? 0) >= FRAGMENT_LINGER_MS,
+    );
   }
 
   remove(f) {

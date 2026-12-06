@@ -58,6 +58,8 @@ export class MinionFollowCam {
       if (!d || e.button !== 0) return;
       e.stopPropagation();
       if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > CLICK_SLOP) return;
+      // 被点一下先压扁再弹回来：复用现有 squash 弹簧，Q 弹手感不用新机制
+      d.minion.squashHold = Math.max(d.minion.squashHold || 0, 0.26);
       this.enter(d.minion);
     };
     this._onKey = (e) => {
@@ -128,6 +130,8 @@ export class MinionFollowCam {
       }
       this.active = true;
       this.game.cameraHook = this._hook;
+      // 镜头贴脸时鼠标必然停在小人身上，关掉「凝视打招呼」避免误冒气泡
+      this.game.npcTalk?.setPaused?.(true);
       // 第三人称贴近观察：视场收窄一点更有临场感
       this.game.camera.fov = Math.max(32, this._savedFov - 5);
       this.game.camera.updateProjectionMatrix();
@@ -146,6 +150,7 @@ export class MinionFollowCam {
     if (!this.active) return;
     this.active = false;
     this.target = null;
+    this.game.npcTalk?.setPaused?.(false);
     this.game.cameraHook = this._prevHook;
     if (this._prevRigUpdate && this.game.rig) {
       this.game.rig.update = this._prevRigUpdate;

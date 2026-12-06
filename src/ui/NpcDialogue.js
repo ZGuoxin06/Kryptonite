@@ -193,6 +193,9 @@ class NpcDialogue {
     this._hoverMinion = null;
     this._hoverSince = 0;
     this._hoverStage = 0;
+    // 第三人称跟随期间静默社交气泡：镜头贴着小人，鼠标必然落在它身上，
+    // 否则「凝视打招呼 / 盯久了冒台词」会被误读成「点击触发聊天」。
+    this.paused = false;
 
     this._injectStyle();
     this.root = document.createElement('div');
@@ -312,6 +315,8 @@ class NpcDialogue {
    */
   say(kind, minion) {
     if (!minion || !minion.group) return false;
+    // 第三人称里只保留真实事件台词（被打 / 落地 / 修坑），社交类一律静默
+    if (this.paused && (kind === 'greet' || kind === 'notice' || kind === 'idle' || kind === 'emote' || kind === 'react')) return false;
 
     const now = performance.now();
     const key = this._throttleKey(kind);
@@ -444,6 +449,10 @@ class NpcDialogue {
   }
 
   _onPointerMove(e) {
+    if (this.paused) {
+      this._clearHover();
+      return;
+    }
     // 只理会真正落在画布上的移动，避免点 UI 也触发挥手
     if (this.canvas && e.target !== this.canvas) {
       this._clearHover();
@@ -482,8 +491,29 @@ class NpcDialogue {
     this._hoverStage = 0;
   }
 
+  /** 第三人称视角开关：进入时清掉悬停与残留气泡，退出后要重新移动鼠标才会再打招呼 */
+  setPaused(v) {
+    const next = !!v;
+    if (next === this.paused) return;
+    this.paused = next;
+    if (next) {
+      this._clearHover();
+      for (let i = this.bubbles.length - 1; i >= 0; i--) {
+        this._remove(this.bubbles[i], true);
+      }
+      this.bubbles.length = 0;
+    } else {
+      // 退出瞬间指针还停在小人身上，不重置会立刻补一句 greet
+      this._clearHover();
+      this._px = -1;
+      this._py = -1;
+      this._nextIdleAt = performance.now() + 6000;
+    }
+  }
+
   /** 停留判定放在每帧里：指针停住不再移动也能触发 */
   _updateHover(now) {
+    if (this.paused) return;
     const m = this._hoverMinion;
     if (!m) return;
     if (m.state === 'ragdoll' || (m.air && m.air.active) || m.carry) {
@@ -601,7 +631,7 @@ class NpcDialogue {
       }
     }
     this._updateHover(now);
-    if (now >= this._nextIdleAt) {
+    if (now >= this._nextIdleAt && !this.paused) {
       this._nextIdleAt = now + 5500 + Math.random() * 4500;
       // 偶尔只冒一个表情，不说话
       if (Math.random() < 0.26) this.emote(this.pickMinion());

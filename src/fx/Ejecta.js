@@ -308,9 +308,12 @@ export class Ejecta {
       chunk.crustId = crust ? crust.id : null; // 身份随石头贯穿地表→飞行→落地
 
       // 优先沿用被征用石块的外形；没有地表层时才退回按坑体积反推的尺寸。
-      const sx = crust ? crust.sx : c.size * this.R * (0.82 + this.rng() * 0.5);
-      const sy = crust ? crust.sy : c.size * this.R * (0.62 + this.rng() * 0.5);
-      const sz = crust ? crust.sz : c.size * this.R * (0.82 + this.rng() * 0.5);
+      // 飞行放大：土块本身很小（碎一点），但空中要能看清"被炸飞"，
+      // 所以飞行段按 FLIGHT_SCALE 放大，落地时再缩回真实尺寸。
+      const flightScale = EJECTA.flightVisualScale;
+      const sx = (crust ? crust.sx : c.size * this.R * (0.82 + this.rng() * 0.5)) * flightScale;
+      const sy = (crust ? crust.sy : c.size * this.R * (0.62 + this.rng() * 0.5)) * flightScale;
+      const sz = (crust ? crust.sz : c.size * this.R * (0.82 + this.rng() * 0.5)) * flightScale;
 
       chunk.active = true;
       // 原计划没选中环绕的块，按当前破坏度追加：星球被挖得越空，天上碎块越多。
@@ -360,9 +363,10 @@ export class Ejecta {
         chunk.vel
           .copy(tangent)
           .multiplyScalar(vCirc * k)
-          // 真实的"被炸飞"：先沿坑缘法线冲出去一段，再由引力把它弯成椭圆，
-          // 不再是贴地出生后被弹簧一把拽到太空（那样看起来像凭空生成）。
-          .addScaledVector(dirR, vCirc * (0.28 + this.rng() * 0.24));
+          // 真实的"被炸飞"：径向初速要够大才能冲出坑口（坑底到地表是一段引力井），
+          // 0.28~0.52×圆速度会被拽回去、只能靠弹簧慢慢浮上来 —— 那是"飘"不是"炸"。
+          // 提到 0.8~1.15×后，1 秒内就能冲到地表之上，再由引力弯成椭圆。
+          .addScaledVector(dirR, vCirc * (0.8 + this.rng() * 0.35));
         chunk.orbitDir = tangent.clone();
       } else {
         // 少数非环绕块：同样从被征用的地表位置沿随机 flightAz 抛出，抛物落地。
@@ -700,11 +704,15 @@ export class Ejecta {
       const variant = this._variantOf(index);
       item = this.fragments.placeAt(
         dir,
-        c.sy,
+        c.sy / EJECTA.flightVisualScale,
         variant.geo,
         this.fragments.matFor(c.color),
         this.planet,
-        { x: c.sx, y: c.sy, z: c.sz },
+        {
+          x: c.sx / EJECTA.flightVisualScale,
+          y: c.sy / EJECTA.flightVisualScale,
+          z: c.sz / EJECTA.flightVisualScale,
+        },
         { mass: c.mass, yaw: c.rot.y + c.rot.x * 0.5, crustId: c.crustId },
       );
     }
@@ -722,8 +730,8 @@ export class Ejecta {
     // 兜底：Fragments 池满 → 原地静止（与地形贴合），等 reset 清理
     const normal = this.planet.surfaceNormal(dir, this._v);
     this._q.setFromUnitVectors(UP, normal.lengthSq() > 1e-8 ? normal : dir);
-    this._s.set(c.sx, c.sy, c.sz);
-    this._v.copy(dir).multiplyScalar(this.planet.surfaceRadius(dir) + c.sy * 0.45);
+    this._s.set(c.sx, c.sy, c.sz).divideScalar(EJECTA.flightVisualScale);
+    this._v.copy(dir).multiplyScalar(this.planet.surfaceRadius(dir) + this._s.y * 0.45);
     this._m.compose(this._v, this._q, this._s);
     this._setChunkMatrix(index, this._m);
     this.overflow += 1;

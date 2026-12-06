@@ -113,7 +113,7 @@ export class CameraPanel {
           <button class="kc-mirror" type="button">镜像：开</button>
         </div>
         <p class="kc-note"></p>
-        <p class="kc-tip">握拳保持 0.2 秒 = 炸 · 张掌/握拳朝镜头推近 = 打裂<br />摄像头需 HTTPS：首次点“高级 → 继续前往”<br />本机可直接用 http://localhost:5173/ 打开<br />手机手柄与键鼠不受影响</p>
+        <p class="kc-tip">握拳推=导弹 · 张掌推=如来神掌<br />竖食指=一阳指 · 拇指食指捏合再捏开=斩击<br />摄像头需 HTTPS：首次点“高级 → 继续前往”<br />本机可直接用 http://localhost:5173/ 打开<br />手机手柄与键鼠不受影响</p>
       </div>
       <button class="kc-chip" type="button"><i></i><span>摄像头体感</span></button>
     `;

@@ -130,6 +130,7 @@ process.on('SIGINT', () => {
 });
 
 function main() {
+  clearUrl(); // 清掉上次异常退出残留的旧地址，避免启动器误判隧道还在
   const bin = findCloudflared();
   if (bin) {
     runCloudflared(bin);

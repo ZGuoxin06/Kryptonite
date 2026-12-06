@@ -67,6 +67,16 @@ export function skillBrushScale(skill) {
 }
 
 /**
+ * 手势通道（摄像头 / 手机体感）的固定笔刷倍率：不跟随用户滑块，只取技能默认笔刷。
+ * 手势的力度由挥动速度决定，尺寸再随笔刷漂移会让"这一拳多大"变得不可预期；
+ * 所以手势一律用技能初始档（拳/斩=基准 0.09，爆=点状 0.001，激光=细束 0.012）。
+ */
+export function gestureBrushScale(skill) {
+  const own = SKILLS[skill] && SKILLS[skill].brush;
+  return (own || BRUSH.baseAngle) / BRUSH.baseAngle;
+}
+
+/**
  * POC-2 剪切响应（非牛顿粘土）。
  * 剪切率单位 R/s；0.15 / 0.50 与方案书 2.2 SHEAR PARAMS 对齐。
  * 慢压 → 深而宽（软），快击 → 浅而窄（硬）+ 打击泛白；
@@ -96,8 +106,10 @@ export const ORBIT_PERIOD = 42 * SLOW_FACTOR;
 // 三招都改成“可连发”：拳击 / 掌击没有攻击间隔，斩击由摇动蓄力决定节奏。
 // cooldown 只做防抖（同帧重复事件），不再当作“攻击间隔”用。
 export const SKILLS = {
-  punch: { label: '拳击', cooldown: 0.05, clayCost: 8, fragments: 7, radius: 0.17, depth: 0.07, impulse: 1.0 },
-  slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.075, depth: 0.18, impulse: 0.9 },
+  // 拳击：一拳砸出明显坑，深度/半径都比旧版大，连打能把地面锤穿
+  punch: { label: '拳击', cooldown: 0.05, clayCost: 8, fragments: 10, radius: 0.20, depth: 0.16, impulse: 1.0 },
+  // 斩击：沿一条线挖出深沟，depth 是沟核心深度（另有一条更窄更深的中心槽）
+  slash: { label: '斩击', cooldown: 0.12, clayCost: 15, fragments: 11, radius: 0.075, depth: 0.34, impulse: 0.9 },
   // 爆炸默认走点状笔刷 0.001（不受全局 0.09 影响），手动调过滑块后改听滑块
   boom: { label: '爆炸', cooldown: 0.1, clayCost: 40, fragments: 30, radius: 0.4, depth: 0.26, impulse: 2.6, brush: 0.001 },
   // 一阳指：细如指尖的贯穿激光，前后各打穿一个孔
