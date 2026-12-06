@@ -32,7 +32,7 @@ node server.mjs 5173
 
 浏览器打开 http://localhost:5173 。也可以用 `npm run serve`（等价），或直接双击根目录的 `启动游戏.bat`。
 
-> 不要直接双击 `index.html`：`file://` 下 ES Module 和 Worker 无法加载。
+> 不要直接双击 `app/index.html`：`file://` 下 ES Module 和 Worker 无法加载。
 
 ## 操作
 
@@ -93,6 +93,7 @@ npm start
 ## 目录
 
 ```
+app/           入口页面（index / start / phone）与 Electron 主进程
 src/
   core/     Game / 事件总线 / 粘土账本 / 参数
   world/    星球 / 相机 / 碎片 / 星空

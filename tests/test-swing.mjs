@@ -1,6 +1,6 @@
-/** 挥动识别精度测试：node test-swing.mjs */
+/** 挥动识别精度测试：node tests/test-swing.mjs */
 import assert from 'node:assert/strict';
-import { SwingDetector, classifyVelocity } from './src/phone/swing.js';
+import { SwingDetector, classifyVelocity } from '../src/phone/swing.js';
 
 let pass = 0;
 const ok = (name) => {

@@ -25,6 +25,9 @@ const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     let p = decodeURIComponent(url.pathname);
     if (p === '/') p = '/index.html';
+    // 入口页面在 app/ 下，测试仍按原 URL 访问
+    p =
+      { '/index.html': '/app/index.html', '/start.html': '/app/start.html', '/phone.html': '/app/phone.html' }[p] || p;
     const file = normalize(join(root, p));
     if (!file.startsWith(root)) throw new Error('forbidden');
     const s = await stat(file);

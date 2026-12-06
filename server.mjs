@@ -57,6 +57,12 @@ const MIME = {
 
 const sseClients = new Set();
 const MAX_BODY = 16 * 1024;
+// 入口页面统一收在 app/，对外 URL 保持不变
+const PAGE_FILES = new Map([
+  ['/index.html', '/app/index.html'],
+  ['/start.html', '/app/start.html'],
+  ['/phone.html', '/app/phone.html'],
+]);
 const PHONE_KINDS = new Set(['hello', 'ping', 'punch', 'slash', 'boom', 'laser', 'stack', 'charge']);
 const HIT_SKILLS = new Set(['punch', 'slash', 'boom', 'mold']);
 
@@ -80,6 +86,7 @@ async function serve(req, res) {
     }
     let rel = decodeURIComponent(url.pathname);
     if (rel.endsWith('/')) rel += 'index.html';
+    rel = PAGE_FILES.get(rel) || rel;
     const file = normalize(join(root, rel));
     if (file !== root && !file.startsWith(root + sep)) {
       res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
