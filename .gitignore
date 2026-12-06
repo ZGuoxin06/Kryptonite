@@ -24,3 +24,6 @@ tests/out/
 
 # Trae 本地分享包
 .trae-html-share-packages/
+
+# WorkBuddy 本地工作数据（工作日志/备份/临时脚本）
+.workbuddy/

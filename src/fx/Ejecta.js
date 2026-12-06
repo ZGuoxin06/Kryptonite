@@ -4,11 +4,12 @@
  *  1) 同一事件同源：订阅 bus 'impact'，直接用 SkillSystem 在同一次 cast 里算出的
  *     power / dir / 实测坑体积 / plan（与闪光、冲击环共用一个来源，不各算各的）。
  *  2) 质量对应：块数与单块尺寸都由坑体积反推（planBurst），不是固定条数。
- *  3) 弹道按块头：小球轻 → 高且远；大块重 → 低且近；从坑缘沿法线外抛。
- *  4) 落地不消失：飞行段用 InstancedMesh；落地后立刻转成 Fragments 的持久实体
- *     （贴地形放置、可被小人拾取搬运），不会融入地表或按计时消失。
+ *  3) 弹道按块头：小球轻 → 高且远；大块重 → 低且近；从石头原本的位置外抛。
+ *  4) 同一实体：飞出去的石头不是特效，而是 Fragments 实体星球里被「征用」的
+ *     那一块（地表 → 太空 → 落地全程共用几何/颜色/尺寸/朝向/crustId）。
+ *     InstancedMesh 只用来省 draw call；落地后转成 Fragments 持久实体可搬。
  *
- * 性能：飞行碎石一个 InstancedMesh（池 240），逐帧只写矩阵；落地即腾出实例位。
+ * 性能：飞行碎石按形状变体分 InstancedMesh，逐帧只写矩阵；落地即腾出实例位。
  */
 import * as THREE from 'three';
 import { PLANET_RADIUS, POWER, SKILLS, SLOW_FACTOR } from '../core/config.js';
@@ -141,6 +142,7 @@ export class Ejecta {
         size: 0.02, // R（规划值）
         mass: 0, // 粘土单位（与 size³ 一致的物理质量）
         colorIdx: 0,
+        color: null, // 被剥离土块原本的地表颜色（飞行/落地共用）
         age: 0,
         orbit: false,
         orbitHold: EJECTA.orbitDecayStart,
@@ -402,10 +404,14 @@ export class Ejecta {
       chunk.size = c.size; // R
       chunk.mass = c.mass ?? 0; // 粘土单位：决定弹道（轻高远/重低近）、落地下沉与搬运负载
       chunk.colorIdx = crust ? crust.colorIdx : c.colorIdx;
+      // 被炸出的土块沿用原地表颜色；没有实体层时退回四档土色。
+      chunk.color = crust?.color
+        ? crust.color.clone()
+        : new THREE.Color(CHUNK_COLORS[chunk.colorIdx]);
       chunk.age = 0;
       chunk.burst = burst;
 
-      this._setChunkColor(slot, new THREE.Color(CHUNK_COLORS[chunk.colorIdx]));
+      this._setChunkColor(slot, chunk.color);
       burst.count += 1;
       burst.massSpawned += chunk.mass;
     }
@@ -696,7 +702,7 @@ export class Ejecta {
         dir,
         c.sy,
         variant.geo,
-        this.materials[c.colorIdx],
+        this.fragments.matFor(c.color),
         this.planet,
         { x: c.sx, y: c.sy, z: c.sz },
         { mass: c.mass, yaw: c.rot.y + c.rot.x * 0.5, crustId: c.crustId },

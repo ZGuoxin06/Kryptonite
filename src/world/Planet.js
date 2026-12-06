@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SHEAR } from '../core/config.js';
+import { MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SHEAR, SURFACE_CRUST } from '../core/config.js';
 import { buildChunk, chunkBlockSize, normalAt } from './chunkMath.js';
 import { createClayTexture } from './clayMaterial.js';
 
@@ -642,6 +642,32 @@ export class Planet {
   /** 基准（未破坏）地表高度采样：用来判断某个方向被挖掉了多深 */
   baseHeightAt(dir) {
     return this.heightAt(dir, this.baseHeights);
+  }
+
+  /** 从星球贴图取某方向的土色：草地→绿、海洋→蓝、极地→白；越深越混入岩灰。 */
+  surfaceColorAt(dir, depth = 0) {
+    const img = this.mesh?.material?.map?.image;
+    if (!img?.width || !img?.height) return new THREE.Color(0xb98a63);
+    const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
+    const theta = Math.acos(clamp(dir.y / len, -1, 1));
+    const phi = Math.atan2(dir.z, -dir.x);
+    const u = ((phi < 0 ? phi + TAU : phi) / TAU) * img.width;
+    const v = (theta / Math.PI) * img.height;
+    const px = Math.min(img.width - 1, Math.max(0, Math.floor(u)));
+    const py = Math.min(img.height - 1, Math.max(0, Math.floor(v)));
+    if (!this._surfacePixels) {
+      try {
+        this._surfacePixels = img.getContext('2d').getImageData(0, 0, img.width, img.height).data;
+      } catch {
+        return new THREE.Color(0xb98a63);
+      }
+    }
+    const i = (py * img.width + px) * 4;
+    const hex = (this._surfacePixels[i] << 16) | (this._surfacePixels[i + 1] << 8) | this._surfacePixels[i + 2];
+    const color = new THREE.Color(hex);
+    const mix = clamp(depth / (PLANET_RADIUS * 0.75), 0, 1) * SURFACE_CRUST.deepRockMix;
+    if (mix > 0) color.lerp(new THREE.Color(0x8a8175), mix);
+    return color;
   }
 
   /**

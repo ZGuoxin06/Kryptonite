@@ -37,8 +37,10 @@ export class MinionFollowCam {
     this._lookNow = new THREE.Vector3();
     this._worldUp = new THREE.Vector3(0, 1, 0);
     this._prevHook = null;
+    this._prevRigUpdate = null;
     this._prevUp = new THREE.Vector3(0, 1, 0);
     this._hook = (dt) => this._follow(dt);
+    this._noopRigUpdate = () => {};
     this._savedFov = game.camera.fov;
 
     // 捕获阶段先于 PointerProvider 的冒泡监听：点中小人时吞掉整次点击，
@@ -117,6 +119,13 @@ export class MinionFollowCam {
       this._prevHook = this.game.cameraHook;
       this._prevUp.copy(this.game.camera.up);
       this._savedFov = this.game.camera.fov;
+      // 关键：Game.animate 每帧先 rig.update（把相机拉回轨道），再调 cameraHook。
+      // 只接管 hook 会被 rig 反复拽走；接管期间把 rig.update 换成空操作。
+      const rig = this.game.rig;
+      if (rig) {
+        this._prevRigUpdate = rig.update;
+        rig.update = this._noopRigUpdate;
+      }
       this.active = true;
       this.game.cameraHook = this._hook;
       // 第三人称贴近观察：视场收窄一点更有临场感
@@ -138,6 +147,10 @@ export class MinionFollowCam {
     this.active = false;
     this.target = null;
     this.game.cameraHook = this._prevHook;
+    if (this._prevRigUpdate && this.game.rig) {
+      this.game.rig.update = this._prevRigUpdate;
+      this._prevRigUpdate = null;
+    }
     this.game.camera.up.copy(this._prevUp);
     this.game.camera.fov = this._savedFov;
     this.game.camera.updateProjectionMatrix();

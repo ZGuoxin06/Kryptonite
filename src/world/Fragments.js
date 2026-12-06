@@ -48,6 +48,20 @@ export class Fragments {
       (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0, flatShading: true }),
     );
     this.crust = null; // 地表碎石壳层：由 Ejecta 注入共享几何后初始化
+    // 被炸出的土块颜色跟它原本所在的地表一致（草地绿/海洋蓝/冰盖白），
+    // 这里按颜色缓存材质，避免每块土都新建一份 MeshStandardMaterial。
+    this.colorMats = new Map();
+  }
+
+  matFor(color) {
+    if (!color) return this.mats[0];
+    const hex = typeof color.getHex === 'function' ? color.getHex() : color;
+    let mat = this.colorMats.get(hex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.92, metalness: 0, flatShading: true });
+      this.colorMats.set(hex, mat);
+    }
+    return mat;
   }
 
   /* ---------------- 星球实体碎石层 ----------------
@@ -78,6 +92,9 @@ export class Fragments {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
       mesh.name = `planet-crust-${vi}`;
+      // 土块藏在地表之下：地表是完整的草地/海洋，不铺散石。
+      // 被炸出的土块由 Ejecta 的飞行实例渲染，落地后由 placeAt 独立 Mesh 渲染。
+      mesh.visible = false;
       this.group.add(mesh);
       return mesh;
     });
@@ -146,7 +163,7 @@ export class Fragments {
       id: c.nextId++,
       dir,
       layer,
-      depth: layer === 0 ? -0.05 : layer * cfg.layerStep, // 表层永远露出
+      depth: layer * cfg.layerStep, // 埋藏深度：0 = 紧邻地表之下
       variant,
       idx,
       size,
@@ -155,77 +172,28 @@ export class Fragments {
       sz: size * (0.8 + Math.random() * 0.45),
       yaw: Math.random() * TAU,
       colorIdx: (Math.random() * c.colors.length) | 0,
-      exposed: false,
+      color: null, // 被征用时才按原始地表/地层取色
+      exposed: false, // 不再常态显露；沿用字段只是兼容统计
       taken: false,
     };
     c.slots.push(slot);
     return slot;
   }
 
-  _writeCrustSlot(slot, planet = this.planet) {
-    const c = this.crust;
-    if (!c) return;
-    const mesh = c.meshes[slot.variant];
-    // 被征用飞走、或还埋在星球内部的块都不画 —— 挖开到它的深度它才现身。
-    if (slot.taken || !slot.exposed) {
-      mesh.setMatrixAt(slot.idx, c._zero);
-      mesh.instanceMatrix.needsUpdate = true;
-      return;
-    }
-    const n = _placeNormal.copy(slot.dir);
-    let floor = PLANET_RADIUS + slot.sy * (1 - SURFACE_CRUST.seat);
-    if (planet && typeof planet.surfaceRadius === 'function') {
-      floor = planet.surfaceRadius(slot.dir) + slot.sy * (1 - SURFACE_CRUST.seat);
-      if (typeof planet.surfaceNormal === 'function') planet.surfaceNormal(slot.dir, n);
-    }
-    n.normalize();
-    c._p.copy(slot.dir).multiplyScalar(floor);
-    c._q.setFromUnitVectors(_up, n);
-    c._qYaw.setFromAxisAngle(_up, slot.yaw);
-    c._q.multiply(c._qYaw);
-    c._s.set(slot.sx, slot.sy, slot.sz);
-    c._m.compose(c._p, c._q, c._s);
-    mesh.setMatrixAt(slot.idx, c._m);
-    mesh.setColorAt(slot.idx, c.colors[slot.colorIdx]);
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }
+  /** 土块埋在地表之下，平时不渲染；飞行/落地分别由 Ejecta 与 placeAt 负责。 */
+  _writeCrustSlot() {}
 
   /**
-   * 按当前高度场重算每层石头的显露状态。
-   * 被挖掉的深度超过某块的埋深，它就贴到新的坑壁/坑底上 —— 星球内部
-   * 因此是实心的、可继续破坏的，而不是挖出一层平滑的空壳。
+   * 星球表面保持完整：土块不会因为挖掘而显露到坑壁上。
+   * 坑壁是 Planet 的真实高度场断面（草地/泥土/岩石断面），不是贴满碎石。
+   * 土块只在被爆炸「剥离」时才从地表下方现身并飞出去。
    */
-  _refreshCrust(planet = this.planet) {
-    const c = this.crust;
-    if (!c || !planet || typeof planet.surfaceRadius !== 'function') return;
-    const margin = SURFACE_CRUST.revealMargin;
-    let exposed = 0;
-    for (const slot of c.slots) {
-      if (slot.taken) continue;
-      const surf = planet.surfaceRadius(slot.dir);
-      const base = typeof planet.baseHeightAt === 'function' ? planet.baseHeightAt(slot.dir) : 0;
-      const dug = PLANET_RADIUS + base - surf; // 该方向被挖掉的深度（世界单位）
-      const show = dug >= slot.depth - margin;
-      if (show !== slot.exposed) {
-        slot.exposed = show;
-        this._writeCrustSlot(slot, planet);
-      } else if (show) {
-        // 地表继续变形时，已显露的石头跟着贴面，不会悬空或陷进去
-        this._writeCrustSlot(slot, planet);
-      }
-      if (show) exposed += 1;
-    }
-    c.exposedCount = exposed;
+  _refreshCrust() {
+    if (this.crust) this.crust.exposedCount = 0;
   }
 
-  _flushCrust() {
-    if (!this.crust) return;
-    for (const mesh of this.crust.meshes) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
-  }
+  /** 地表不渲染散石：飞行实例与落地实体各自负责上传矩阵，这里无需刷新。 */
+  _flushCrust() {}
 
   /**
    * 爆炸征用：取命中处最近、最浅的实体石头（刚被挖开的坑壁优先）。
@@ -240,8 +208,8 @@ export class Fragments {
     for (const s of c.slots) {
       if (s.taken) continue;
       const ang = Math.acos(clamp(s.dir.dot(dir), -1, 1));
-      // 距离优先；已显露的优先；同距离下浅层优先
-      list.push({ s, score: ang + (s.exposed ? 0 : 0.65) + s.depth * 0.12 });
+      // 命中处优先；同距离下浅层优先（先炸掉地表那层土）
+      list.push({ s, score: ang + s.depth * 0.12 });
     }
     list.sort((a, b) => a.score - b.score);
     const chosen = [];
@@ -252,7 +220,6 @@ export class Fragments {
         for (let k = 0; k < SURFACE_CRUST.refillBatch && chosen.length + added < count; k += 1) {
           const s = this._spawnCrustSlot(0, planet);
           if (!s) break;
-          s.exposed = true;
           added += 1;
           list.push({ s, score: Math.acos(clamp(s.dir.dot(dir), -1, 1)) });
         }
@@ -261,9 +228,12 @@ export class Fragments {
       }
       const { s } = list.shift();
       s.taken = true;
-      this._writeCrustSlot(s, planet);
+      // 土块被剥离的瞬间取它原本所在位置的颜色：草地绿、海洋蓝、冰盖白，
+      // 越深越混岩灰。整块从地下现身 → 飞行 → 落地始终是这一个颜色。
+      s.color = planet && typeof planet.surfaceColorAt === 'function'
+        ? planet.surfaceColorAt(s.dir, s.depth)
+        : new THREE.Color(c.colors[s.colorIdx]);
       c.takenTotal += 1;
-      if (s.exposed) c.exposedCount = Math.max(0, c.exposedCount - 1);
       chosen.push(s);
       // 实例位留给日后补充，但 slot 身份随石头进入飞行态
       c.freeInstances.push(s.variant * c.perVariant + s.idx);
