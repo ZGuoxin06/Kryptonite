@@ -28,6 +28,9 @@ tests/out/
 # WorkBuddy 本地工作数据（工作日志/备份/临时脚本）
 .workbuddy/
 
+# 本地整理归档（历史备份、证书备份、临时日志）
+_archive/
+
 # 公网隧道二进制（平台相关，按需自行下载）
 tools/cloudflared.exe
 

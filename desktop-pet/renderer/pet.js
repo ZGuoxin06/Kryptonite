@@ -7,6 +7,9 @@ import { EventBus } from '../../src/core/EventBus.js';
 import { ORBIT_PERIOD, PLANET_RADIUS, SQUEEZE } from '../../src/core/config.js';
 import { shearProfile } from '../../src/core/shear.js';
 import { SkillSystem } from '../../src/skills/SkillSystem.js';
+import { ImpactFx } from '../../src/fx/ImpactFx.js';
+import { Ejecta } from '../../src/fx/Ejecta.js';
+import { Ecology } from '../../src/ecology/Ecology.js';
 
 const api = window.petAPI || null;
 const pet = document.querySelector('#pet');
@@ -20,6 +23,46 @@ if (new URLSearchParams(location.search).has('preview')) {
   document.body.classList.add('preview');
 }
 
+/* ---------------- 球面信息层：日期 / 时间 / 当地天气 ---------------- */
+
+const siDate = document.querySelector('#si-date');
+const siTime = document.querySelector('#si-time');
+const siWeather = document.querySelector('#si-weather');
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function updateClock() {
+  const d = new Date();
+  siTime.textContent = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  siDate.textContent = `${d.getMonth() + 1}月${pad2(d.getDate())}日 ${WEEKDAYS[d.getDay()]}`;
+}
+updateClock();
+setInterval(updateClock, 1000);
+
+// WMO 天气代码 → 中文
+const WEATHER_LABELS = {
+  0: '晴', 1: '少云', 2: '多云', 3: '阴',
+  45: '雾', 48: '雾凇',
+  51: '毛毛雨', 53: '毛毛雨', 55: '毛毛雨', 56: '冻雨', 57: '冻雨',
+  61: '小雨', 63: '中雨', 65: '大雨', 66: '冻雨', 67: '冻雨',
+  71: '小雪', 73: '中雪', 75: '大雪', 77: '雪粒',
+  80: '阵雨', 81: '阵雨', 82: '强阵雨', 85: '阵雪', 86: '阵雪',
+  95: '雷暴', 96: '雷暴', 99: '雷暴',
+};
+
+async function refreshWeather() {
+  if (!api || typeof api.getWeather !== 'function') return;
+  const w = await api.getWeather();
+  if (!w || !w.ok) {
+    siWeather.textContent = '天气 --';
+    return;
+  }
+  siWeather.textContent = `${WEATHER_LABELS[w.code] || '天气'} ${w.temp}°C`;
+}
+refreshWeather();
+setInterval(refreshWeather, 10 * 60 * 1000);
+
 /* ---------------- 场景：与网页版完全同一套对象 ---------------- */
 
 let renderer = null;
@@ -31,6 +74,9 @@ let minions = null;
 let ledger = null;
 let bus = null;
 let skills = null;
+let fx = null;
+let ejecta = null;
+let ecology = null;
 let shakeT = 0; // 爆炸镜头抖动剩余时长
 
 /** 连续捏爆计数：10 秒内第 3 次，整颗球炸成碎片 */
@@ -39,12 +85,13 @@ let lastBurstAt = 0;
 let shattered = false;
 let gathering = false;
 let gatherAt = 0;
-/** 捏爆前的星球形状快照：重聚后恢复成捏爆前的样子 */
-let preShape = null;
 const craters = [];
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const invWorldQ = new THREE.Quaternion();
+
+/** 镜头距离：比原来的 4.35 稍远一点，让桌面小球再小一点点 */
+const CAM_Z = 4.65;
 
 function setupScene() {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -56,7 +103,7 @@ function setupScene() {
 
   const scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-  camera.position.set(0, 0.32, 4.35);
+  camera.position.set(0, 0.32, CAM_Z);
   camera.lookAt(0, 0, 0);
 
   // 与游戏内 addLights 一致的光照
@@ -82,9 +129,17 @@ function setupScene() {
   // 游戏里星球半径是 4.05，桌宠窗口按半径 1 的取景设计，整体等比缩小
   world.scale.setScalar(1 / PLANET_RADIUS);
   world.add(planet.group, frags.group, minions.group);
+  // 与网页版一致：小人修复后会长出树木、农田、房屋和河流
+  ecology = new Ecology(bus);
+  world.add(ecology.group);
   scene.add(world);
 
-  skills = new SkillSystem(world, planet, frags, ledger, bus, craters, null);
+  // 与网页版一致的破坏特效：裂纹、焦痕、冲击波、尘雾
+  fx = new ImpactFx(world, planet);
+  skills = new SkillSystem(world, planet, frags, ledger, bus, craters, fx);
+  // 与网页版一致：爆炸碎石走 Ejecta，落地后变成可回收碎片
+  ejecta = new Ejecta(world, planet, bus, frags);
+  skills.ejecta = ejecta;
 
   const resize = () => {
     const w = pet.clientWidth || 250;
@@ -103,11 +158,14 @@ function setupScene() {
     // 爆炸时的镜头抖动：桌宠窗口小，轻微抖一下就能看清
     if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
     const shake = (shakeT / 0.4) * 0.14;
-    camera.position.set((Math.random() - 0.5) * shake, 0.32 + (Math.random() - 0.5) * shake, 4.35);
+    camera.position.set((Math.random() - 0.5) * shake, 0.32 + (Math.random() - 0.5) * shake, CAM_Z);
     camera.lookAt(0, 0, 0);
 
     planet.update(dt);
+    ejecta.update(dt);
+    ecology.update(dt);
     skills.update(dt);
+    fx.update(dt);
     // 长按蓄力时暂停公转，球面不会在指针下转走
     if (dt > 0.0005 && !press && !shattered) world.rotation.y += dt * ((Math.PI * 2) / ORBIT_PERIOD);
 
@@ -128,7 +186,7 @@ function setupScene() {
 
     invWorldQ.copy(world.quaternion).invert();
     planet.viewDir.copy(camera.position).applyQuaternion(invWorldQ).normalize();
-    if (!shattered) minions.update(dt, frags, planet, craters, ledger, bus, null);
+    if (!shattered) minions.update(dt, frags, planet, craters, ledger, bus, ecology);
     // 炸开与重聚期间由桌面端自己接管土块，不走碎片物理
     if (!shattered) frags.update(dt, planet);
 
@@ -239,10 +297,6 @@ function squeezeBurst(localDir) {
   lastBurstAt = now;
   burstCount += 1;
   const third = burstCount >= 3;
-  // 记录这一爆之前的星球形状，重聚时恢复成捏爆前的样子
-  if (third) {
-    preShape = planet.heights.slice();
-  }
 
   skills.cast('boom', localDir, 1, true);
   planet.bounce(0.3);
@@ -290,28 +344,11 @@ function shatterAll() {
   requestAnimationFrame(() => requestAnimationFrame(() => flashEl.classList.remove('on')));
 }
 
-/** 碎片重聚：保留爆炸前的球面形状，其余状态回到「重置星球」后的样子 */
+/** 碎片重聚：直接恢复成重置后的全新星球 */
 function restoreAll() {
   shattered = false;
   gathering = false;
-  if (preShape) {
-    // 恢复成捏爆之前的形状，而不是重置成全新的球
-    planet.heights.set(preShape);
-    planet.dirty.clear();
-    planet._latency = null;
-    if (planet._worker) {
-      const copy = planet.heights.slice();
-      planet._worker.postMessage({ type: 'heights-full', heights: copy }, [copy.buffer]);
-      planet._inflight.clear();
-      planet._ready.length = 0;
-    }
-    planet.rebuildAll();
-    planet.squash = 0;
-    planet.squashVel = 0;
-    preShape = null;
-  } else {
-    planet.reset();
-  }
+  planet.reset();
   // 属性也回到刚重置星球的状态：陨坑、小人、土量、技能冷却全部清零，
   // 否则炸完一轮土量/陨坑还在，点球会像没反应一样
   craters.length = 0;
@@ -319,6 +356,9 @@ function restoreAll() {
   minions.reset();
   skills.clearCooldowns();
   frags.clear();
+  if (fx) fx.clear();
+  if (ecology) ecology.reset();
+  if (ejecta) ejecta.clear();
   planet.group.visible = true;
   minions.group.visible = true;
   planet.bounce(0.3);
@@ -451,16 +491,20 @@ menu.addEventListener('click', (e) => {
     shattered = false;
     gathering = false;
     burstCount = 0;
-    preShape = null;
     if (planet) planet.reset();
     if (minions) minions.reset();
     if (frags) frags.clear();
     if (ledger) ledger.reset();
+    if (fx) fx.clear();
+    if (ecology) ecology.reset();
+    if (ejecta) ejecta.clear();
     if (planet) planet.group.visible = true;
     if (minions) minions.group.visible = true;
     craters.length = 0;
   } else if (action === 'top') {
     if (api) api.toggleTop();
+  } else if (action === 'game') {
+    if (api) api.openGame();
   } else if (action === 'quit') {
     if (api) api.quit();
   }

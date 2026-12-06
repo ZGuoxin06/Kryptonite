@@ -13,10 +13,29 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const port = Number(process.argv[2] || process.env.PORT || 5173);
-const httpsPort = Number(process.env.HTTPS_PORT || process.argv[3] || port + 1);
-const root = resolve(process.cwd());
+let root = resolve(process.cwd());
+let httpPort = 0;
+let httpsPort = 0;
+let httpsReady = false;
+
+// 公网隧道地址会过期：每次探测并缓存 60s，失效就不再发给手机面板。
+const tunnelCache = new Map();
+async function tunnelAlive(url) {
+  const now = Date.now();
+  const hit = tunnelCache.get(url);
+  if (hit && now - hit.t < 60000) return hit.ok;
+  let ok = false;
+  try {
+    const res = await fetch(`${url}/phone.html`, { signal: AbortSignal.timeout(3000) });
+    ok = res.ok;
+  } catch {
+    /* 隧道不可达 */
+  }
+  tunnelCache.set(url, { t: now, ok });
+  return ok;
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -40,25 +59,6 @@ const sseClients = new Set();
 const MAX_BODY = 16 * 1024;
 const PHONE_KINDS = new Set(['hello', 'ping', 'punch', 'slash', 'boom', 'laser', 'stack', 'charge']);
 const HIT_SKILLS = new Set(['punch', 'slash', 'boom', 'mold']);
-
-let httpsReady = false;
-
-// 公网隧道地址会过期：每次探测并缓存 60s，失效就不再发给手机面板。
-const tunnelCache = new Map();
-async function tunnelAlive(url) {
-  const now = Date.now();
-  const hit = tunnelCache.get(url);
-  if (hit && now - hit.t < 60000) return hit.ok;
-  let ok = false;
-  try {
-    const res = await fetch(`${url}/phone.html`, { signal: AbortSignal.timeout(3000) });
-    ok = res.ok;
-  } catch {
-    /* 隧道不可达 */
-  }
-  tunnelCache.set(url, { t: now, ok });
-  return ok;
-}
 
 function handleRequest(req, res) {
   return serve(req, res).catch(() => {
@@ -135,15 +135,14 @@ function findOpenssl() {
   return null;
 }
 
-function ensureCerts() {
-  const dir = join(root, 'certs');
+function ensureCerts(dir) {
   const keyPath = join(dir, 'dev-key.pem');
   const certPath = join(dir, 'dev-cert.pem');
   const sanPath = join(dir, 'dev-san.txt');
   const ips = [...new Set(['127.0.0.1', ...lanIps()])];
   const san = [...ips.map((ip) => `IP:${ip}`), 'DNS:localhost'].join(',');
-
   const openssl = findOpenssl();
+
   // 证书存在且 SAN 覆盖当前局域网 IP 才复用；换网络后必须重签，否则手机会报证书不匹配。
   if (existsSync(keyPath) && existsSync(certPath)) {
     try {
@@ -161,7 +160,6 @@ function ensureCerts() {
     console.warn('[kryptonite] 未找到 openssl：HTTPS 未启动。可把自签证书放到 certs/dev-key.pem & certs/dev-cert.pem 后重启。');
     return null;
   }
-
   try {
     mkdirSync(dir, { recursive: true });
   } catch {
@@ -404,21 +402,96 @@ async function handleApi(req, res, url) {
 
 /* ------------------------------------------------------------------ *
  * 启动
+ * 既支持命令行直接运行，也可被 Electron 主进程 import 复用。
  * ------------------------------------------------------------------ */
-createServer(handleRequest).listen(port, '0.0.0.0', () => {
-  console.log(`[kryptonite] http  → http://localhost:${port}  (PC 页面；root: ${root})`);
-});
+export function startServer({
+  port = Number(process.env.PORT || 5173),
+  httpsPort: preferredHttpsPort = Number(process.env.HTTPS_PORT || 0),
+  root: rootDir = process.cwd(),
+  host = '0.0.0.0',
+  enableHttps = true,
+  certsDir = null,
+  log = console.log,
+} = {}) {
+  root = resolve(rootDir);
+  httpsReady = false;
+  httpsPort = 0;
 
-const tls = ensureCerts();
-if (tls) {
-  const httpsServer = createHttpsServer(tls, handleRequest);
-  httpsServer.on('error', (err) => {
-    httpsReady = false;
-    console.warn('[kryptonite] HTTPS 启动失败：', err && err.message);
+  return new Promise((resolvePromise, rejectPromise) => {
+    let httpsServer = null;
+    const httpServer = createServer(handleRequest);
+
+    httpServer.once('error', rejectPromise);
+    httpServer.listen(port, host, () => {
+      httpServer.removeListener('error', rejectPromise);
+      httpPort = httpServer.address().port;
+      log(`[kryptonite] http  → http://localhost:${httpPort}  (PC 页面；root: ${root})`);
+
+      const result = {
+        get httpPort() {
+          return httpPort;
+        },
+        get httpsPort() {
+          return httpsPort;
+        },
+        get httpsReady() {
+          return httpsReady;
+        },
+        close() {
+          for (const client of sseClients) {
+            try {
+              client.res.end();
+            } catch {
+              /* 已断开 */
+            }
+          }
+          sseClients.clear();
+          if (httpsServer) httpsServer.close();
+          httpServer.close();
+        },
+      };
+
+      if (!enableHttps) {
+        resolvePromise(result);
+        return;
+      }
+
+      const tls = ensureCerts(certsDir || join(root, 'certs'));
+      if (!tls) {
+        resolvePromise(result);
+        return;
+      }
+
+      httpsServer = createHttpsServer(tls, handleRequest);
+      httpsServer.once('error', (err) => {
+        httpsReady = false;
+        log('[kryptonite] HTTPS 启动失败：', err && err.message);
+        resolvePromise(result);
+      });
+      httpsServer.listen(preferredHttpsPort, host, () => {
+        httpsReady = true;
+        httpsPort = httpsServer.address().port;
+        const ip = lanIps().find((x) => x.startsWith('192.168.')) || lanIps()[0] || '127.0.0.1';
+        log(`[kryptonite] https → 手机手柄 https://${ip}:${httpsPort}/phone.html  (首次需「高级 → 继续前往」)`);
+        resolvePromise(result);
+      });
+    });
   });
-  httpsServer.listen(httpsPort, '0.0.0.0', () => {
-    httpsReady = true;
-    const ip = lanIps().find((x) => x.startsWith('192.168.')) || lanIps()[0] || '127.0.0.1';
-    console.log(`[kryptonite] https → 手机手柄 https://${ip}:${httpsPort}/phone.html  (首次需「高级 → 继续前往」)`);
+}
+
+/* 仅当用 `node server.mjs` 直接运行时才自动启动 */
+const entry = process.argv[1] ? resolve(process.argv[1]) : '';
+const self = fileURLToPath(import.meta.url);
+const isDirectRun =
+  process.platform === 'win32'
+    ? entry.toLowerCase() === self.toLowerCase()
+    : entry === self;
+
+if (isDirectRun) {
+  const portArg = Number(process.argv[2] || process.env.PORT || 5173);
+  const httpsPortArg = Number(process.env.HTTPS_PORT || process.argv[3] || portArg + 1);
+  startServer({ port: portArg, httpsPort: httpsPortArg }).catch((err) => {
+    console.error('[kryptonite] 启动失败：', err && err.message);
+    process.exitCode = 1;
   });
 }

@@ -107,6 +107,45 @@
       transition: none;
     }
 
+    /* 球面上的日期 / 时间 / 天气 */
+    .surface-info {
+      position: absolute;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+      font-family: "Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      color: #fff8e7;
+    }
+    .si-arc {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .si-arc text {
+      fill: #fff8e7;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      paint-order: stroke;
+      stroke: rgba(18, 12, 34, 0.6);
+      stroke-width: 2.4px;
+      stroke-linejoin: round;
+    }
+    .si-time {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      transform: translateY(-54%);
+      text-align: center;
+      font-size: 30px;
+      font-weight: 900;
+      letter-spacing: 1px;
+      line-height: 1;
+      text-shadow: 0 2px 0 rgba(18, 12, 34, 0.35), 0 0 10px rgba(0, 0, 0, 0.35);
+    }
+
     .menu {
       position: absolute;
       z-index: 12;
@@ -160,10 +199,22 @@
     <div class="menu" id="menu">
       <button type="button" data-action="reset">重置星球</button>
       <button type="button" data-action="top">切换置顶</button>
+      <button type="button" data-action="game">打开游戏</button>
       <button type="button" data-action="quit">退出桌宠</button>
     </div>
 
     <canvas id="stage" class="earth"></canvas>
+    <div class="surface-info" aria-hidden="true">
+      <svg class="si-arc" viewBox="0 0 250 250">
+        <defs><path id="siArcTop" d="M 52 118 Q 125 90 198 118" /></defs>
+        <text><textPath href="#siArcTop" startOffset="50%" text-anchor="middle" id="si-date">--月--日</textPath></text>
+      </svg>
+      <div class="si-time" id="si-time">--:--</div>
+      <svg class="si-arc" viewBox="0 0 250 250">
+        <defs><path id="siArcBottom" d="M 58 136 Q 125 164 192 136" /></defs>
+        <text><textPath href="#siArcBottom" startOffset="50%" text-anchor="middle" id="si-weather">天气 --</textPath></text>
+      </svg>
+    </div>
     <div class="flash" id="flash"></div>
     <div class="fallback" id="fallback">这个球捏不出来：当前窗口没拿到 WebGL 支持</div>
   </div>
