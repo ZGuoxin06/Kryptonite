@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, screen, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, protocol, shell } = require('electron');
+const { spawn } = require('node:child_process');
 const path = require('path');
 const fs = require('fs');
 
@@ -28,6 +29,7 @@ let win = null;
 let alwaysOnTop = true;
 let dragging = false;
 let dragOffset = null;
+let dragTimer = null;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -70,6 +72,18 @@ if (!app.requestSingleInstanceLock()) {
 
     win.setAlwaysOnTop(true, 'floating');
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
+
+    // 拖动时松开鼠标：即使渲染层没收到 pointerup，也能结束跟随
+    if (process.platform === 'win32') {
+      win.hookWindowMessage(0x0202, () => {
+        if (!dragging) return;
+        dragging = false;
+        if (dragTimer) {
+          clearInterval(dragTimer);
+          dragTimer = null;
+        }
+      });
+    }
     win.webContents.on('did-finish-load', () => console.log('[pet] renderer loaded'));
     win.webContents.on('did-fail-load', (_event, code, desc) => console.error('[pet] load failed', code, desc));
     win.webContents.on('render-process-gone', (_event, details) => console.error('[pet] renderer gone', details));
@@ -87,31 +101,27 @@ if (!app.requestSingleInstanceLock()) {
         const inside = Math.hypot(
           cursor.x - (b.x + b.width / 2),
           cursor.y - (b.y + b.height / 2 + 2),
-        ) <= Math.min(b.width, b.height) * 0.38;
+        ) <= Math.min(b.width, b.height) * 0.29;
         const ignore = !inside;
         if (ignore !== lastIgnore) {
           lastIgnore = ignore;
           console.log('[pet] ignore', ignore);
-          win.setIgnoreMouseEvents(ignore);
+          win.setIgnoreMouseEvents(ignore, { forward: true });
         }
       }, 50);
       win.on('closed', () => clearInterval(hoverTimer));
     });
     win.on('closed', () => {
+      if (dragTimer) {
+        clearInterval(dragTimer);
+        dragTimer = null;
+      }
       win = null;
     });
   }
 
-  ipcMain.on('drag-start', () => {
-    if (!win) return;
-    console.log('[pet] drag-start');
-    dragging = true;
-    const cursor = screen.getCursorScreenPoint();
-    const [wx, wy] = win.getPosition();
-    dragOffset = { x: wx - cursor.x, y: wy - cursor.y };
-  });
-
-  ipcMain.on('drag-move', () => {
+  /** 让窗口跟随系统光标：窗口移动后渲染层可能收不到 pointermove，交给主进程轮询更稳 */
+  function moveWindowToCursor() {
     if (!win || !dragOffset) return;
     const cursor = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(cursor);
@@ -121,10 +131,27 @@ if (!app.requestSingleInstanceLock()) {
     const x = Math.min(Math.max(targetX, area.x - W + 60), area.x + area.width - 60);
     const y = Math.min(Math.max(targetY, area.y), area.y + area.height - 60);
     win.setPosition(Math.round(x), Math.round(y));
+  }
+
+  ipcMain.on('drag-start', () => {
+    if (!win) return;
+    console.log('[pet] drag-start');
+    dragging = true;
+    const cursor = screen.getCursorScreenPoint();
+    const [wx, wy] = win.getPosition();
+    dragOffset = { x: wx - cursor.x, y: wy - cursor.y };
+    if (dragTimer) clearInterval(dragTimer);
+    dragTimer = setInterval(moveWindowToCursor, 16);
   });
+
+  ipcMain.on('drag-move', moveWindowToCursor);
 
   ipcMain.on('drag-end', () => {
     dragging = false;
+    if (dragTimer) {
+      clearInterval(dragTimer);
+      dragTimer = null;
+    }
   });
 
   ipcMain.on('toggle-top', () => {
@@ -133,6 +160,58 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   ipcMain.on('quit', () => app.quit());
+
+  /** 菜单「打开游戏」：启动打包好的桌面版；找不到时退回浏览器版 */
+  ipcMain.on('open-game', () => {
+    const exe = path.join(ROOT, 'dist', 'Kryptonite', 'Kryptonite.exe');
+    if (fs.existsSync(exe)) {
+      const child = spawn(exe, [], {
+        detached: true,
+        stdio: 'ignore',
+        cwd: path.dirname(exe),
+      });
+      child.on('error', () => shell.openExternal('http://localhost:5173'));
+      child.unref();
+      return;
+    }
+    shell.openExternal('http://localhost:5173');
+  });
+
+  /* ---------------- 天气：主进程请求，避免渲染层 CSP / 跨域限制 ---------------- */
+  const WEATHER_TTL = 10 * 60 * 1000;
+  let weatherCache = { at: 0, data: null };
+
+  async function getWeather() {
+    if (weatherCache.data && Date.now() - weatherCache.at < WEATHER_TTL) {
+      return weatherCache.data;
+    }
+    try {
+      const geoRes = await fetch('https://ipwho.is/', { signal: AbortSignal.timeout(8000) });
+      const geo = await geoRes.json();
+      if (!geo || geo.success === false) throw new Error('ip geolocation failed');
+      const lat = Number(geo.latitude);
+      const lon = Number(geo.longitude);
+      const url =
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
+        '&current=temperature_2m,weather_code&timezone=auto';
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      const w = await res.json();
+      const cur = w.current || {};
+      const data = {
+        ok: true,
+        city: String(geo.city || ''),
+        temp: Math.round(Number(cur.temperature_2m)),
+        code: Number(cur.weather_code),
+        at: Date.now(),
+      };
+      weatherCache = { at: Date.now(), data };
+      return data;
+    } catch (err) {
+      return { ok: false, message: err && err.message };
+    }
+  }
+
+  ipcMain.handle('pet:weather', getWeather);
 
   app.whenReady().then(() => {
     protocol.handle('pet', async (request) => {

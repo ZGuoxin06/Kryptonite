@@ -4,9 +4,49 @@
   "version": "0.1.0",
   "description": "捏捏星球 — 非牛顿流体星球解压沙盒",
   "type": "module",
+  "main": "electron-main.mjs",
   "scripts": {
     "dev": "node server.mjs",
     "serve": "node server.mjs",
-    "bench": "node tools/bench-cdp.mjs"
+    "bench": "node tools/bench-cdp.mjs",
+    "desktop": "\"desktop-pet/node_modules/electron/dist/electron.exe\" .",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.kryptonite.game",
+    "productName": "Kryptonite",
+    "electronVersion": "45.6.1",
+    "electronDist": "desktop-pet/node_modules/electron/dist",
+    "asar": false,
+    "files": [
+      "electron-main.mjs",
+      "server.mjs",
+      "index.html",
+      "start.html",
+      "phone.html",
+      "src/**/*",
+      "vendor/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Kryptonite-${version}.exe"
+    }
   }
 }

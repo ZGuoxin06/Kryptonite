@@ -13,10 +13,12 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { extname, join, normalize, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const port = Number(process.argv[2] || process.env.PORT || 5173);
-const httpsPort = Number(process.env.HTTPS_PORT || process.argv[3] || port + 1);
-const root = resolve(process.cwd());
+let root = resolve(process.cwd());
+let httpPort = 0;
+let httpsPort = 0;
+let httpsReady = false;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -40,8 +42,6 @@ const sseClients = new Set();
 const MAX_BODY = 16 * 1024;
 const PHONE_KINDS = new Set(['hello', 'ping', 'punch', 'slash', 'boom', 'laser', 'stack', 'charge']);
 const HIT_SKILLS = new Set(['punch', 'slash', 'boom', 'mold']);
-
-let httpsReady = false;
 
 function handleRequest(req, res) {
   return serve(req, res).catch(() => {
@@ -118,8 +118,7 @@ function findOpenssl() {
   return null;
 }
 
-function ensureCerts() {
-  const dir = join(root, 'certs');
+function ensureCerts(dir) {
   const keyPath = join(dir, 'dev-key.pem');
   const certPath = join(dir, 'dev-cert.pem');
   if (existsSync(keyPath) && existsSync(certPath)) {
@@ -374,20 +373,95 @@ async function handleApi(req, res, url) {
 
 /* ------------------------------------------------------------------ *
  * 启动
+ * 既支持命令行直接运行，也可被 Electron 主进程 import 复用。
  * ------------------------------------------------------------------ */
-createServer(handleRequest).listen(port, '0.0.0.0', () => {
-  console.log(`[kryptonite] http  → http://localhost:${port}  (PC 页面；root: ${root})`);
-});
+export function startServer({
+  port = Number(process.env.PORT || 5173),
+  httpsPort: preferredHttpsPort = Number(process.env.HTTPS_PORT || 0),
+  root: rootDir = process.cwd(),
+  host = '0.0.0.0',
+  enableHttps = true,
+  certsDir = null,
+  log = console.log,
+} = {}) {
+  root = resolve(rootDir);
+  httpsReady = false;
+  httpsPort = 0;
 
-const tls = ensureCerts();
-if (tls) {
-  const httpsServer = createHttpsServer(tls, handleRequest);
-  httpsServer.on('error', (err) => {
-    httpsReady = false;
-    console.warn('[kryptonite] HTTPS 启动失败：', err && err.message);
+  return new Promise((resolvePromise, rejectPromise) => {
+    let httpsServer = null;
+    const httpServer = createServer(handleRequest);
+
+    httpServer.once('error', rejectPromise);
+    httpServer.listen(port, host, () => {
+      httpServer.removeListener('error', rejectPromise);
+      httpPort = httpServer.address().port;
+      log(`[kryptonite] http  → http://localhost:${httpPort}  (PC 页面；root: ${root})`);
+
+      const result = {
+        get httpPort() {
+          return httpPort;
+        },
+        get httpsPort() {
+          return httpsPort;
+        },
+        get httpsReady() {
+          return httpsReady;
+        },
+        close() {
+          for (const client of sseClients) {
+            try {
+              client.res.end();
+            } catch {
+              /* 已断开 */
+            }
+          }
+          sseClients.clear();
+          if (httpsServer) httpsServer.close();
+          httpServer.close();
+        },
+      };
+
+      if (!enableHttps) {
+        resolvePromise(result);
+        return;
+      }
+
+      const tls = ensureCerts(certsDir || join(root, 'certs'));
+      if (!tls) {
+        resolvePromise(result);
+        return;
+      }
+
+      httpsServer = createHttpsServer(tls, handleRequest);
+      httpsServer.once('error', (err) => {
+        httpsReady = false;
+        log('[kryptonite] HTTPS 启动失败：', err && err.message);
+        resolvePromise(result);
+      });
+      httpsServer.listen(preferredHttpsPort, host, () => {
+        httpsReady = true;
+        httpsPort = httpsServer.address().port;
+        log(`[kryptonite] https → https://<局域网 IP>:${httpsPort}/phone.html  (手机体感；自签证书需手动信任)`);
+        resolvePromise(result);
+      });
+    });
   });
-  httpsServer.listen(httpsPort, '0.0.0.0', () => {
-    httpsReady = true;
-    console.log(`[kryptonite] https → https://<局域网 IP>:${httpsPort}/phone.html  (手机体感；自签证书需手动信任)`);
+}
+
+/* 仅当用 `node server.mjs` 直接运行时才自动启动 */
+const entry = process.argv[1] ? resolve(process.argv[1]) : '';
+const self = fileURLToPath(import.meta.url);
+const isDirectRun =
+  process.platform === 'win32'
+    ? entry.toLowerCase() === self.toLowerCase()
+    : entry === self;
+
+if (isDirectRun) {
+  const portArg = Number(process.argv[2] || process.env.PORT || 5173);
+  const httpsPortArg = Number(process.env.HTTPS_PORT || process.argv[3] || portArg + 1);
+  startServer({ port: portArg, httpsPort: httpsPortArg }).catch((err) => {
+    console.error('[kryptonite] 启动失败：', err && err.message);
+    process.exitCode = 1;
   });
 }
