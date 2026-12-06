@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 
 const UP = new THREE.Vector3(0, 1, 0);
+// RingGeometry 躺在 XY 平面、法线是 +Z：必须把 +Z 转到地表法线，
+// 用 +Y 转会让光圈立起来、被地面切掉一半只剩一段弧。
+const FWD = new THREE.Vector3(0, 0, 1);
 const POOL = 20;
 const LIFE = 0.62; // 秒：光圈扩散 + 柔光淡出
 
@@ -76,8 +79,10 @@ export class SpawnFx {
     const dir = up || UP;
     it.ring.material.color.setHex(colorHex);
     it.glow.material.color.setHex(colorHex);
-    it.ring.position.copy(pos).addScaledVector(dir, 0.014);
-    it.ring.quaternion.setFromUnitVectors(UP, dir);
+    // 抬离量随半径增大：球面是弯的，大光圈边缘会陷进球体，需要多抬一点
+    const lift = Math.max(0.014, it.radius * 0.13);
+    it.ring.position.copy(pos).addScaledVector(dir, lift);
+    it.ring.quaternion.setFromUnitVectors(FWD, dir);
     it.glow.position.copy(pos).addScaledVector(dir, it.radius * 0.32);
     it.ring.visible = true;
     it.glow.visible = true;

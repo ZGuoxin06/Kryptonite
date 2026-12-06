@@ -742,13 +742,7 @@ export class Fragments {
   }
 
   claimable() {
-    // 刚落地的石头先在地上停一会儿，让玩家看得见"掉下来"这件事；
-    // 否则小人抢在落地那一帧就搬走，视觉上石头等于凭空消失。
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    return this.items.filter(
-      (f) => !f.claimed && !f.dead && f.solid !== false && f.phase === 'orbit'
-        && now - (f.landedAt ?? 0) >= FRAGMENT_LINGER_MS,
-    );
+    return this.items.filter((f) => !f.claimed && !f.dead && f.solid !== false && f.phase === 'orbit');
   }
 
   remove(f) {
