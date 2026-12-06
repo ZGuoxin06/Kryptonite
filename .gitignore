@@ -36,3 +36,7 @@ tools/cloudflared.exe
 
 # 临时端到端验证脚本
 tests/_rework_verify.mjs
+
+# 临时视觉验证脚本
+tests/_spawn_visual.mjs
+tests/_trench_side.mjs

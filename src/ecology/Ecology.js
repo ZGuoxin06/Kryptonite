@@ -1488,6 +1488,7 @@ export class Ecology {
   /** 物件出现的那一圈光：半径按物件实际尺寸走，颜色按类别区分 */
   _spawnFx(obj, dir, radius, color) {
     if (!this.spawnFx || !obj) return;
+    if (obj.userData && obj.userData.flying) return; // 已经飞上天的物件不再补出现光
     this.spawnFx.spawn(obj.position, this._surfaceNormal(dir), radius, color);
   }
 
