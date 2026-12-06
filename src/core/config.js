@@ -94,6 +94,21 @@ export function visualScaleFromBrush(radiusScale) {
 }
 
 /**
+ * Boom 专属点状笔刷的武器本体缩放 —— 只给默认 0.001 的如来神掌用。
+ *
+ * visualScaleFromBrush 的下限 0.32 是为了让爆炸的坑口/焦痕缩成针眼，
+ * 但飞下来的"如来神掌"是攻击演出：套同一条曲线就只有拳头 1/6 大，读不出手形。
+ * 这条只在小笔刷段把下限抬到 0.9；正常笔刷段与 visualScaleFromBrush 完全相同。
+ * 只对玩家没碰滑块的 Boom 专属默认生效——玩家主动调小笔刷时仍尊重其选择，
+ * 所以拳头/斩击/激光的小笔刷缩放不变。坑口/焦痕仍走 visualScaleFromBrush，
+ * "显示范围 = 实际坑口"不受影响。
+ *   0.011(爆炸点状) → 0.90   0.5 → 0.90   1(基准) → 1.00   2.44(大笔刷) → 1.42
+ */
+export function weaponScaleFromBrush(radiusScale) {
+  return Math.max(0.9, visualScaleFromBrush(radiusScale));
+}
+
+/**
  * POC-2 剪切响应（非牛顿粘土）。
  * 剪切率单位 R/s；0.15 / 0.50 与方案书 2.2 SHEAR PARAMS 对齐。
  * 慢压 → 深而宽（软），快击 → 浅而窄（硬）+ 打击泛白；
@@ -256,6 +271,19 @@ export const CRATER_FILL = {
   // ×R，剩余小于此值视为填平。必须小于 ECO_DAMAGE_TOL(0.005R)，
   // 否则坑刚从列表删掉时地表仍低于完整度容差，HUD 数字不会回升。
   minDepth: 0.0035,
+};
+
+/**
+ * 星球自愈：被挖掉的地表会自动朝原始球面慢慢收敛，保证最终一定能补圆。
+ * 小人搬土保留为视觉表现和局部加速，不再是「补不圆」的瓶颈。
+ * 只追踪被挖过的顶点，玩家手动堆土不会被抹平。
+ */
+export const SELF_HEAL = {
+  delay: 1.5, // 破坏后多久开始自愈（秒，模拟时间）：留出欣赏坑洞的时间
+  tau: 4, // 指数收敛时间常数（秒）：约 20 秒补圆，5 倍速下 4 秒
+  interval: 0.18, // 批处理间隔（秒）：限流 chunk 标脏，避免压垮 worker
+  maxPerTick: 5000, // 每批最多处理的顶点数：大范围破坏也能几秒内扫完一轮
+  epsilon: 0.0008, // ×R，差值小于此值直接吸附到基准，保证真正补圆
 };
 
 /**

@@ -68,15 +68,14 @@ check('剑气随笔刷放大', slashBig.size > slashSmall.size * 1.3,
   `小=${slashSmall.size.toFixed(3)} 大=${slashBig.size.toFixed(3)}`);
 
 // —— 2) 爆炸：默认点状笔刷 vs 手动调大 ——
-// 先复位 userSet=false（模拟玩家没碰过滑块）
-const palmPoint = await page.evaluate(`(async()=>{
-  const g = window.__game;
-  g.setBrush(0.09);
-  // 直接改 config 的 userSet 需要走模块；这里用 setBrush 后手动重置标记
-  return true;
-})()`);
-// 通过 reload 复位是更干净的做法，但耗时；用 UI 步进来模拟“爆炸专属笔刷生效”
+// 必须 reload 复位 userSet=false，否则前面的 setBrush 会让它跟随全局 0.24，
+// 测不到真正的 0.001 点状默认（旧版这里漏测了）。
+await page.send('Page.reload', { ignoreCache: true });
+await delay(900);
+await page.evaluate(`(async()=>{const t0=Date.now();while(!window.__game?.fx&&Date.now()-t0<30000)await new Promise(r=>setTimeout(r,250));window.__game.startScreen.start();return true;})()`);
 const palmDefault = await measure('boom', null);
+check('点状默认下巴掌仍是看得见的实体（不缩成针尖）', palmDefault.size >= 0.5,
+  `size=${palmDefault.size.toFixed(3)}`);
 const palmBig = await measure('boom', 0.22);
 check('爆炸手掌随笔刷放大', palmBig.size > palmDefault.size * 1.25,
   `默认=${palmDefault.size.toFixed(3)} 大=${palmBig.size.toFixed(3)}`);

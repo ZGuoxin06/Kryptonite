@@ -302,6 +302,14 @@ export class MinionSystem {
 
   update(dt, fragments, planet, craters, ledger, bus, ecology) {
     this._planet = planet;
+    // 星球自愈会把坑填平：按真实地表清理已恢复的坑，避免小人跑去找不存在的缺口
+    if (planet && typeof planet.baseHeightAt === 'function') {
+      for (let i = craters.length - 1; i >= 0; i--) {
+        const c = craters[i];
+        const depth = planet.baseHeightAt(c.dir) - planet.heightAt(c.dir);
+        if (depth <= CRATER_FILL.minDepth * PLANET_RADIUS) craters.splice(i, 1);
+      }
+    }
     // 6.5 契约：技能命中通过总线广播，小人模块自行订阅（不占 Game.js）
     if (bus !== this._bus) {
       this._bus = bus;
@@ -832,9 +840,14 @@ export class MinionSystem {
       Math.min(remaining, PLANET_RADIUS * 0.03),
     );
 
-    // 一次铺多大一片：跟坑口同量级（deform 内部再乘 2.8），大坑也不会只抬起一个点
-    const reach = clamp(crater.radius * 1.05, 0.004, 1.2);
-    if (typeof planet.deform === 'function') planet.deform(spot, reach, fill);
+    // 一次铺多大一片：跟坑口同量级（deform 内部再乘 2.8）。
+    // 下限不能太小：boom 点状坑半径 ~0.005rad 小于网格顶点间距 ~0.01rad，
+    // reach 过窄会把整趟土压在坑边一两个顶点上，渲染成放射状尖刺。
+    const reach = clamp(crater.radius * 1.05, 0.012, 1.2);
+    if (typeof planet.deform === 'function') {
+      // 传基准高度场做上限：土只往低于基准的坑里填，坑边完好的顶点绝不被抬高
+      planet.deform(spot, reach, fill, planet.baseHeights);
+    }
 
     // 回读真实地表：回填了多少、还剩多少，都以高度场为准
     const after = Math.max(0, crater.baseHeight - planet.heightAt(crater.dir));
@@ -873,10 +886,18 @@ export class MinionSystem {
   nearestCrater(m, craters) {
     let best = null;
     let bestScore = Infinity;
+    const planet = this._planet;
     for (const c of craters) {
+      // 星球自愈可能已经把这个坑填平：按真实地表回读，平了就跳过，别让小人白跑
+      let depth = c.depth;
+      if (planet && typeof planet.baseHeightAt === 'function') {
+        depth = Math.max(0, planet.baseHeightAt(c.dir) - planet.heightAt(c.dir));
+        c.depth = depth;
+        if (depth <= CRATER_FILL.minDepth * PLANET_RADIUS) continue;
+      }
       const a = m.dir.angleTo(c.dir);
       // 深的坑加分，小人优先修真正被破坏得厉害的地方
-      const score = a - Math.min(0.2, (c.depth / PLANET_RADIUS) * 0.35);
+      const score = a - Math.min(0.2, (depth / PLANET_RADIUS) * 0.35);
       if (score < bestScore) {
         bestScore = score;
         best = c;

@@ -12,7 +12,7 @@
  * 尺寸随 power 缩放。对外只暴露 impact({skill,dir,power}) / update(dt) / clear()。
  */
 import * as THREE from 'three';
-import { PLANET_RADIUS, RIVER, WORLD_SCALE, visualScaleFromBrush } from '../core/config.js';
+import { PLANET_RADIUS, RIVER, WORLD_SCALE, visualScaleFromBrush, weaponScaleFromBrush } from '../core/config.js';
 import { AttackFx } from './AttackFx.js';
 
 const TAU = Math.PI * 2;
@@ -1680,9 +1680,12 @@ export class ImpactFx {
     const d = dir.clone().normalize();
     const p = clamp(power, 0.3, 1);
     const boost = clamp(Number(fxBoost) || 1, 0.7, 3);
-    // 笔刷倍率 → 视觉尺寸：四招武器本体统一随笔刷/力感缩放（不再只剑气接）。
-    // boost 也编进尺寸：高评级 C→SSS 除了更亮更猛，拳头/手掌/激光本身也更大。
-    const vs = visualScaleFromBrush(radiusScale) * (0.82 + 0.18 * boost); // 武器本体用
+    // 武器本体尺寸：正常技能走 visualScaleFromBrush，尊重玩家主动调小笔刷的意图；
+    // 只有 Boom 的专属点状默认(0.001，玩家没碰滑块)改用 weaponScaleFromBrush 抬高下限，
+    // 免得如来神掌缩成针尖。命中特效一律走 visualScaleFromBrush，坑口/焦痕与实际笔刷一致。
+    // boost 编进尺寸：C→SSS 武器本身更大。
+    const bodyVs = skill === 'boom' ? weaponScaleFromBrush(radiusScale) : visualScaleFromBrush(radiusScale);
+    const vs = bodyVs * (0.82 + 0.18 * boost); // 武器本体用
     if (skill === 'boom') {
       this.attack.palm({ dir: d, power: p, boost: Math.min(1.8, boost), size: vs, onHit });
     } else if (skill === 'laser') {

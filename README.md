@@ -57,6 +57,27 @@ node server.mjs 5173
 
 > 不要直接双击 `app/index.html`：`file://` 下 ES Module 和 Worker 无法加载。
 
+## 局域网分享（别人无需下载仓库）
+
+让同局域网的人直接玩：
+
+1. 电脑上启动服务：双击 `启动游戏.bat`，或运行 `node server.mjs 5173`
+2. 启动窗口会打印 `局域网：http://192.168.x.x:5173/`（以实际打印的 IP 为准）
+3. 把这个地址发给同一 Wi-Fi / 局域网里的人，他们用浏览器打开即可；不需要克隆仓库，也不需要安装 Node.js
+
+注意：
+
+- 提供游戏的电脑必须保持开机、服务窗口不能关闭；所有人要在同一个局域网
+- 换 Wi-Fi 或 IP 变化后，重启服务并重新发新地址
+- 如果对方打不开，在 Windows 防火墙里允许 `node.exe` 通过**专用网络**，或用管理员命令行放行本地子网（不带 `remoteip=localsubnet` 会对公网敞开，注意安全）：
+
+```bat
+netsh advfirewall firewall add rule name="Kryptonite LAN HTTP 5173" dir=in action=allow protocol=TCP localport=5173 remoteip=localsubnet profile=private,public
+netsh advfirewall firewall add rule name="Kryptonite LAN HTTPS 5174" dir=in action=allow protocol=TCP localport=5174 remoteip=localsubnet profile=private,public
+```
+
+- 上面是 HTTP 地址，打开游戏网页够用；手机体感手柄和摄像头体感需要 HTTPS，用启动器打印的 `https://...:5174/phone.html` 或公网隧道地址
+
 ## 操作
 
 | 操作 | 行为 |

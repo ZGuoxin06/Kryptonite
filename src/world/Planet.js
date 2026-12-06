@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SHEAR, SURFACE_CRUST } from '../core/config.js';
+import { MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SELF_HEAL, SHEAR, SURFACE_CRUST } from '../core/config.js';
 import { buildChunk, chunkBlockSize, normalAt } from './chunkMath.js';
 import { createClayTexture } from './clayMaterial.js';
 
@@ -178,6 +178,14 @@ export class Planet {
     this.flash.mesh.renderOrder = 4;
 
     this.dirty = new Set();
+    // 星球自愈：被挖过的顶点集合 + 节流计时。只追踪扰动过的顶点，
+    // 每帧最多扫 maxPerTick 个，避免 21 万顶点全量遍历和 chunk 队列积压。
+    this._heal = {
+      pending: new Set(),
+      queue: [],
+      timer: 0,
+      sinceDig: 0,
+    };
     this.viewDir = new THREE.Vector3(0, 0, 1);
     this.fpsEma = 60;
     this.stats = {
@@ -304,7 +312,7 @@ export class Planet {
    * 在 dir 方向堆 / 挖一块粘土。amount 为负即挖走。
    * 只遍历纬度窗口内的候选顶点；dot 预筛后再算角度，形变后仅标记脏 chunk。
    */
-  deform(dir, angle, amount) {
+  deform(dir, angle, amount, capField = null) {
     const t0 = performance.now();
     const d = _dir.copy(dir).normalize();
     const reach = angle * 2.8;
@@ -333,10 +341,17 @@ export class Planet {
         // 挖掘时把连续坡度量化成台阶：坑壁/坑底是有棱有角的断面，
         // 而不是奶油一样圆滑的碗。小幅堆叠和捏压仍走连续平滑。
         const falloff = amount < -0.02 ? Math.round(smooth * 8) / 8 : smooth;
-        // 高度无上限：土可以一直堆高；只保留球心下限防止穿过星球中心
-        const next = Math.max(MIN_HEIGHT, h[i] + amount * falloff);
+        // 高度无上限：土可以一直堆高；只保留球心下限防止穿过星球中心。
+        // capField 只给「补坑回填」用：土只填到未破坏基准为止，坑边原本完好的顶点
+        // 绝不被抬高，否则点状坑（半径 < 网格间距）会把整趟土堆到相邻一两个顶点上，
+        // 渲染出来就是坑边一圈鼓包/放射状尖刺。挖坑和玩家手动堆土不传，行为不变。
+        let next = Math.max(MIN_HEIGHT, h[i] + amount * falloff);
+        if (capField && next > capField[i]) next = capField[i];
         if (next === h[i]) continue;
         h[i] = next;
+        // 只有挖坑（负增量）才登记自愈：玩家手动堆土是创作，不自动抹平。
+        // 小人回填走的是同一顶点的正向增量，届时自愈会把它收敛回基准。
+        if (amount < 0) this._heal.pending.add(i);
         changedIdx.push(i);
         changedVals.push(next);
         if (dot > bestDot) {
@@ -739,7 +754,72 @@ export class Planet {
     return out.normalize();
   }
 
+  /**
+   * 星球自愈：把被挖过的顶点朝未破坏基准指数逼近，保证坑洞/撕裂最终补圆。
+   * 小人搬土仍会局部加速，但不再是恢复的必要条件。
+   * 只在破坏发生后 delay 秒启动；按 interval 节流，每批限流顶点数，
+   * 复用 deform 的 worker 高度同步与 dirty chunk 重建路径。
+   */
+  _selfHeal(dt) {
+    const H = this._heal;
+    if (H.pending.size === 0 && H.queue.length === 0) return;
+
+    // pending → queue：一次性快照，之后按游标批扫，避免 Set 迭代成本与重复
+    if (H.pending.size) {
+      for (const i of H.pending) H.queue.push(i);
+      H.pending.clear();
+    }
+
+    H.sinceDig += dt;
+    if (H.sinceDig < SELF_HEAL.delay) return;
+    H.timer += dt;
+    if (H.timer < SELF_HEAL.interval) return;
+    const step = H.timer;
+    H.timer = 0;
+
+    const h = this.heights;
+    const b = this.baseHeights;
+    const eps = SELF_HEAL.epsilon * PLANET_RADIUS;
+    const k = 1 - Math.exp(-step / SELF_HEAL.tau);
+    const touched = new Set();
+    const changedIdx = [];
+    const changedVals = [];
+    const remain = [];
+    let processed = 0;
+
+    for (let n = 0; n < H.queue.length && processed < SELF_HEAL.maxPerTick; n++) {
+      const i = H.queue[n];
+      const diff = b[i] - h[i];
+      if (Math.abs(diff) <= eps) {
+        h[i] = b[i];
+      } else {
+        h[i] += diff * k;
+        if (Math.abs(b[i] - h[i]) <= eps) h[i] = b[i];
+        else remain.push(i);
+      }
+      changedIdx.push(i);
+      changedVals.push(h[i]);
+      const row = (i / COLS) | 0;
+      const col = i % COLS;
+      this._touchChunk(this.vertexChunk[i], touched);
+      this._markNeighborChunks(row, col, touched);
+      processed++;
+    }
+    H.queue = remain;
+
+    if (changedIdx.length > 0 && this._workerMode === 'worker' && this._worker) {
+      try {
+        const idx = new Int32Array(changedIdx);
+        const vals = new Float32Array(changedVals);
+        this._worker.postMessage({ type: 'heights', idx, vals }, [idx.buffer, vals.buffer]);
+      } catch {
+        this._disableWorker('postMessage failed');
+      }
+    }
+  }
+
   update(dt) {
+    this._selfHeal(dt);
     // POC-2 泛白衰减：即使没有 chunk 待重建也要逐帧推进
     const f = this.flash;
     if (f.mesh.visible) {
@@ -785,6 +865,10 @@ export class Planet {
   reset() {
     this.heights.set(this.baseHeights);
     this.dirty.clear();
+    this._heal.pending.clear();
+    this._heal.queue.length = 0;
+    this._heal.timer = 0;
+    this._heal.sinceDig = 0;
     this._latency = null;
     this.squash = 0;
     this.squashVel = 0;
