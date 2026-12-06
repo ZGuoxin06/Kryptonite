@@ -30,6 +30,7 @@ let alwaysOnTop = true;
 let dragging = false;
 let dragOffset = null;
 let dragTimer = null;
+let lastIgnore = true;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -82,6 +83,7 @@ if (!app.requestSingleInstanceLock()) {
           clearInterval(dragTimer);
           dragTimer = null;
         }
+        updateIgnore();
       });
     }
     win.webContents.on('did-finish-load', () => console.log('[pet] renderer loaded'));
@@ -92,23 +94,8 @@ if (!app.requestSingleInstanceLock()) {
     win.once('ready-to-show', () => {
       win.showInactive();
       win.setIgnoreMouseEvents(true);
-
-      let lastIgnore = true;
-      const hoverTimer = setInterval(() => {
-        if (!win || dragging) return;
-        const cursor = screen.getCursorScreenPoint();
-        const b = win.getBounds();
-        const inside = Math.hypot(
-          cursor.x - (b.x + b.width / 2),
-          cursor.y - (b.y + b.height / 2 + 2),
-        ) <= Math.min(b.width, b.height) * 0.29;
-        const ignore = !inside;
-        if (ignore !== lastIgnore) {
-          lastIgnore = ignore;
-          console.log('[pet] ignore', ignore);
-          win.setIgnoreMouseEvents(ignore, { forward: true });
-        }
-      }, 50);
+      lastIgnore = true;
+      const hoverTimer = setInterval(updateIgnore, 50);
       win.on('closed', () => clearInterval(hoverTimer));
     });
     win.on('closed', () => {
@@ -118,6 +105,23 @@ if (!app.requestSingleInstanceLock()) {
       }
       win = null;
     });
+  }
+
+  /** 根据光标是否在球体热区内切换鼠标穿透 */
+  function updateIgnore() {
+    if (!win || dragging) return;
+    const cursor = screen.getCursorScreenPoint();
+    const b = win.getBounds();
+    const inside = Math.hypot(
+      cursor.x - (b.x + b.width / 2),
+      cursor.y - (b.y + b.height / 2 + 2),
+    ) <= Math.min(b.width, b.height) * 0.29;
+    const ignore = !inside;
+    if (ignore !== lastIgnore) {
+      lastIgnore = ignore;
+      console.log('[pet] ignore', ignore);
+      win.setIgnoreMouseEvents(ignore, { forward: true });
+    }
   }
 
   /** 让窗口跟随系统光标：窗口移动后渲染层可能收不到 pointermove，交给主进程轮询更稳 */
@@ -133,15 +137,20 @@ if (!app.requestSingleInstanceLock()) {
     win.setPosition(Math.round(x), Math.round(y));
   }
 
-  ipcMain.on('drag-start', () => {
+  ipcMain.on('drag-start', (_event, sx, sy) => {
     if (!win) return;
     console.log('[pet] drag-start');
     dragging = true;
-    const cursor = screen.getCursorScreenPoint();
+    // 用按下时的屏幕坐标做锚点：快速拖动时光标可能已经离开窗口，
+    // 再用当前光标会算出“原地不动”的偏移。
+    const fallback = screen.getCursorScreenPoint();
+    const cursor =
+      Number.isFinite(sx) && Number.isFinite(sy) ? { x: sx, y: sy } : fallback;
     const [wx, wy] = win.getPosition();
     dragOffset = { x: wx - cursor.x, y: wy - cursor.y };
     if (dragTimer) clearInterval(dragTimer);
     dragTimer = setInterval(moveWindowToCursor, 16);
+    moveWindowToCursor();
   });
 
   ipcMain.on('drag-move', moveWindowToCursor);
@@ -152,6 +161,7 @@ if (!app.requestSingleInstanceLock()) {
       clearInterval(dragTimer);
       dragTimer = null;
     }
+    updateIgnore();
   });
 
   ipcMain.on('toggle-top', () => {
