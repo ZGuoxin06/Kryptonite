@@ -193,7 +193,7 @@ export function maybeStartMinionDemo(game) {
     const center = hero.dir.clone().multiplyScalar(r);
     const camFace = hero.faceDir.clone().addScaledVector(hero.dir, -hero.faceDir.dot(hero.dir)).normalize();
     const camSide = hero.dir.clone().cross(camFace).normalize();
-    const cam = center.clone().addScaledVector(camFace, 0.46).addScaledVector(hero.dir, 0.17).addScaledVector(camSide, 0.07);
+    const cam = center.clone().addScaledVector(camFace, 0.78).addScaledVector(hero.dir, 0.24).addScaledVector(camSide, 0.12);
     if (shake > 0.0002) {
       cam.addScaledVector(camSide, (Math.random() - 0.5) * shake);
       cam.addScaledVector(hero.dir, (Math.random() - 0.5) * shake);
@@ -205,7 +205,10 @@ export function maybeStartMinionDemo(game) {
     sideLight.target.updateMatrixWorld();
     game.camera.position.copy(cam);
     game.camera.up.copy(hero.dir);
-    game.camera.lookAt(center.clone().addScaledVector(hero.dir, 0.06));
+    // 视线对准身体中段（脚底往上 0.13 ≈ 身高 0.264 的一半）：
+    // 旧版对准脚底 +0.06、相机只退 0.46，42° 竖直视场下画面上沿只到 0.248，
+    // 头顶（0.264）被切掉。退到 0.78 并抬到中段后，全身落在画面中间约 43% 高度。
+    game.camera.lookAt(center.clone().addScaledVector(hero.dir, 0.13));
   };
 
   setInterval(() => {

@@ -3,15 +3,20 @@ import * as THREE from 'three';
 /**
  * 程序化星球贴图：海洋蓝底 + 绿色大陆 + 两极白帽，保留粘土的手捏纹理。
  * 同一张图既做 albedo 也做 bump（亮的陆地/冰盖凸起，暗的海洋凹陷），
- * 不加载任何外部纹理，尺寸 1024×512。
+ * 不加载任何外部纹理。
+ *
+ * 逻辑坐标仍是 1024×512，实际画布 2048×1024：星球在画面里能占满整个屏高，
+ * 1024 宽的贴图摊到近 700px 的球面上会明显发糊；翻倍后陆地边缘和土屑颗粒才立得住。
  */
 export function createClayTexture() {
   const w = 1024;
   const h = 512;
+  const S = 2; // 画布超采样倍数
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = w * S;
+  canvas.height = h * S;
   const ctx = canvas.getContext('2d');
+  ctx.scale(S, S); // 下面所有绘制坐标都按 1024×512 的逻辑单位写
 
   // 固定种子，保证每次构建一致
   let seed = 20261205;
@@ -23,7 +28,7 @@ export function createClayTexture() {
   // 横向平铺：同一形状画在 -w / 0 / +w 三个位置，消除经度接缝
   const ellipses = (fill, cx, cy, rx, ry, rot, blur, alpha) => {
     ctx.save();
-    ctx.filter = `blur(${blur}px)`;
+    ctx.filter = `blur(${blur * S}px)`; // filter 的长度不随 ctx 变换缩放，这里手动 ×S 保持原有观感
     ctx.globalAlpha = alpha;
     ctx.fillStyle = fill;
     for (const ox of [-w, 0, w]) {
@@ -94,11 +99,15 @@ export function createClayTexture() {
   }
 
   // —— 细土屑：颗粒感，保持捏捏乐的粗糙质地 ——
-  for (let i = 0; i < 12000; i++) {
+  // 用小圆点而不是 fillRect：画布翻倍后方形颗粒在近景会读成一片马赛克
+  for (let i = 0; i < 20000; i++) {
     const x = rnd() * w;
     const y = rnd() * h;
-    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,246,232,0.10)' : 'rgba(40,48,44,0.10)';
-    ctx.fillRect(x, y, 1 + rnd() * 2, 1 + rnd() * 2);
+    const r = 0.5 + rnd() * 1.1;
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,246,232,0.08)' : 'rgba(40,48,44,0.08)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // 指痕：三圈同心弧，按压留下的浅色纹理
@@ -121,6 +130,6 @@ export function createClayTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }

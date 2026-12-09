@@ -150,6 +150,47 @@ export const SKILLS = {
 };
 
 /**
+ * 技能坑口角半径（rad）的硬上下限。deform 的实际作用半径 = angle × 2.8。
+ *
+ * 下限：600×360 网格的顶点间距约 0.0087（纬向）~ 0.0105（经向）rad，
+ * 坑口必须跨到 5~6 个顶点以上才读得出「坑」。低于这个量级时（比如爆炸默认的
+ * 点状笔刷 0.001 → 半径 0.005 rad）挖掘只落在 1~2 个顶点上，渲染出来是
+ * 一圈放射状尖刺 + 黑斑，而不是坑。
+ *
+ * 上限：一次攻击最多挖掉一个约 30° 的球冠。超过这个量级（最大笔刷下爆炸的
+ * reach 会到 131°）单次就要动 18 万顶点，自愈队列按行推进、chunk 重建跟不上，
+ * 画面会出现「半边星球还是旧几何」的陈旧网格 —— 表现为极区整圈台地 + 竖条扇面。
+ */
+export const SKILL_RADIUS_LIMITS = {
+  punch: { min: 0.03, max: 0.24 }, // 默认 0.19~0.23 不触顶，力度/笔刷仍能调大小；reach ≤ 0.67 rad ≈ 38°
+  slash: { min: 0.03, max: 0.18 }, // 默认 0.12~0.14 不触顶
+  boom: { min: 0.04, max: 0.24 }, // 默认点状笔刷会被抬到下限；滑块拉满也只挖一个 38° 球冠
+  laser: { min: 0.025, max: 0.11 }, // 贯穿光束：孔径上限
+};
+
+/** 把「配置半径 × 笔刷倍率 × 力度倍率」的结果夹到该技能的合理区间 */
+export function clampSkillRadius(skill, radius) {
+  const lim = SKILL_RADIUS_LIMITS[skill];
+  if (!lim || !Number.isFinite(radius)) return radius;
+  return Math.min(lim.max, Math.max(lim.min, radius));
+}
+
+/**
+ * 当前技能「实际生效的笔刷角」：把坑口半径夹紧后的结果换算回笔刷角，
+ * 让 HUD 圆点 / 读数与真实坑口同源。
+ * 爆炸默认的点状笔刷 0.001 会被下限抬到 0.008 左右 —— 读数显示的就是这个实际值，
+ * 不会出现「HUD 写 0.001、砸下去却是一个看得见的坑」的错位。
+ * 力度按满力估算（HUD 只做范围指示，不参与逐击计算）。
+ */
+export function effectiveSkillBrush(skill) {
+  const cfg = SKILLS[skill];
+  if (!cfg) return BRUSH.angle;
+  const powerMul = POWER.radiusBase + POWER.radiusGain;
+  const radius = clampSkillRadius(skill, cfg.radius * skillBrushScale(skill) * powerMul);
+  return (radius / (cfg.radius * powerMul)) * BRUSH.baseAngle;
+}
+
+/**
  * 手机「摇动蓄力」：不断摇晃手机，3 秒把斩击从 C 叠到 SSS。
  * 摇得越密充能越快；停手 chargeRelease 毫秒后自动释放这一斩。
  */
@@ -280,9 +321,9 @@ export const CRATER_FILL = {
  */
 export const SELF_HEAL = {
   delay: 1.5, // 破坏后多久开始自愈（秒，模拟时间）：留出欣赏坑洞的时间
-  tau: 4, // 指数收敛时间常数（秒）：约 20 秒补圆，5 倍速下 4 秒
+  tau: 3.5, // 指数收敛时间常数（秒）：约 18 秒补圆，5 倍速下 4 秒
   interval: 0.18, // 批处理间隔（秒）：限流 chunk 标脏，避免压垮 worker
-  maxPerTick: 5000, // 每批最多处理的顶点数：大范围破坏也能几秒内扫完一轮
+  maxPerTick: 12000, // 每批最多处理的顶点数：slash 8000+ 顶点也能一轮扫完
   epsilon: 0.0008, // ×R，差值小于此值直接吸附到基准，保证真正补圆
 };
 

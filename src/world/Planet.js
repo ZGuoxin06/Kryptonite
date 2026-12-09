@@ -34,6 +34,22 @@ const WORKER_TIMEOUT_MS = 2500;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
 const TAU = Math.PI * 2;
 
+/**
+ * 挖掘剖面：平底 + 连续陡壁（t = 角距 / reach，0 = 坑心，1 = 坑沿）。
+ *
+ * 坑底是平台（好让坑看起来是"挖出来的"而不是奶油碗），坑壁陡但**连续**。
+ * 早期版本把坡度量化成 8 级硬台阶（Math.round(smooth*8)/8）想要"有棱有角"，
+ * 但 600×360 的网格上一级台阶只有 2~3 个顶点宽，台阶边界在相邻行落在不同列上，
+ * 渲染出来就是满屏的逐顶点锯齿/梳齿纹（挖坑、slash、boom 都会出现）。
+ * 现在改成连续的 smoothstep 陡壁：坑壁依旧明显，但每个顶点都在同一条光滑曲线上。
+ */
+const DIG_FLOOR = 0.52; // 坑底平台占 reach 的比例
+function digProfile(t) {
+  if (t <= DIG_FLOOR) return 1;
+  const s = 1 - (t - DIG_FLOOR) / (1 - DIG_FLOOR); // 1 → 0
+  return s * s * (3 - 2 * s);
+}
+
 // 复用临时向量，避免每次形变/采样时分配
 const _dir = new THREE.Vector3();
 const _zAxis = new THREE.Vector3(0, 0, 1);
@@ -151,6 +167,8 @@ export class Planet {
             glowColor: { value: new THREE.Color(color) },
             intensity: { value: intensity },
             power: { value: power },
+            // 星球半径 / 本壳半径：把「最亮处」对齐到星球边缘，并让辉光在壳的外沿归零
+            inner: { value: 1 / radius },
           },
           vertexShader: `
             varying vec3 vNormal;
@@ -166,10 +184,17 @@ export class Planet {
             uniform vec3 glowColor;
             uniform float intensity;
             uniform float power;
+            uniform float inner;
             varying vec3 vNormal;
             varying vec3 vView;
             void main() {
-              float f = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), power);
+              // 背面包壳上 |N·V| 在壳的外轮廓处为 0、越往里越大。
+              // 旧写法 pow(1-|N·V|, power) 恰好反过来：辉光在壳的外沿最亮，
+              // 于是大气渲染成一张带硬边的灰蓝色圆盘（比星球大一圈）。
+              // 按「星球边缘处的 |N·V|」归一化：星球边缘 = 1，壳外沿 = 0，边缘自然消隐。
+              float d = abs(dot(normalize(vNormal), normalize(vView)));
+              float dLimb = sqrt(max(1e-4, 1.0 - inner * inner));
+              float f = pow(clamp(d / dLimb, 0.0, 1.0), power);
               gl_FragColor = vec4(glowColor, f * intensity);
               #include <tonemapping_fragment>
               #include <colorspace_fragment>
@@ -181,8 +206,8 @@ export class Planet {
           side: THREE.BackSide,
         }),
       );
-    const halo = makeAtmosphere(1.035, '#ffb377', 0.5, 3.0);
-    const haloOuter = makeAtmosphere(1.09, '#6fb8ff', 0.3, 3.4);
+    const halo = makeAtmosphere(1.035, '#ffb377', 0.6, 1.7);
+    const haloOuter = makeAtmosphere(1.09, '#6fb8ff', 0.42, 1.9);
 
     this.squash = 0;
     this.squashVel = 0;
@@ -370,9 +395,8 @@ export class Planet {
         const ang = Math.acos(clamp(dot, -1, 1));
         const t = ang / reach;
         const smooth = Math.cos(t * Math.PI * 0.5) ** 2;
-        // 挖掘时把连续坡度量化成台阶：坑壁/坑底是有棱有角的断面，
-        // 而不是奶油一样圆滑的碗。小幅堆叠和捏压仍走连续平滑。
-        const falloff = amount < -0.02 ? Math.round(smooth * 8) / 8 : smooth;
+        // 挖掘走「平底 + 连续陡壁」剖面；堆叠/捏压仍走连续平滑的余弦钟形。
+        const falloff = amount < -0.02 ? digProfile(t) : smooth;
         // 高度无上限：土可以一直堆高；只保留球心下限防止穿过星球中心。
         // capField 只给「补坑回填」用：土只填到未破坏基准为止，坑边原本完好的顶点
         // 绝不被抬高，否则点状坑（半径 < 网格间距）会把整趟土堆到相邻一两个顶点上，
@@ -811,22 +835,31 @@ export class Planet {
 
     const h = this.heights;
     const b = this.baseHeights;
-    const eps = SELF_HEAL.epsilon * PLANET_RADIUS;
+    // 尾部加速：差值小于 0.003R（约 0.012 世界单位，视觉上不可见）时直接吸附到基准，
+    // 否则指数逼近的尾巴会拖几十秒，完整度永远差一点点回不到 1。
+    const snap = 0.003 * PLANET_RADIUS;
     const k = 1 - Math.exp(-step / SELF_HEAL.tau);
     const touched = new Set();
     const changedIdx = [];
     const changedVals = [];
     const remain = [];
     let processed = 0;
+    const queued = H.queue;
 
-    for (let n = 0; n < H.queue.length && processed < SELF_HEAL.maxPerTick; n++) {
-      const i = H.queue[n];
+    for (let n = 0; n < queued.length; n++) {
+      const i = queued[n];
+      // 超出本批预算的顶点必须留在队列里，否则大范围破坏（slash 8000+ 顶点）
+      // 会有几千个永远不再被处理，星球就补不圆。
+      if (processed >= SELF_HEAL.maxPerTick) {
+        remain.push(i);
+        continue;
+      }
       const diff = b[i] - h[i];
-      if (Math.abs(diff) <= eps) {
+      if (Math.abs(diff) <= snap) {
         h[i] = b[i];
       } else {
         h[i] += diff * k;
-        if (Math.abs(b[i] - h[i]) <= eps) h[i] = b[i];
+        if (Math.abs(b[i] - h[i]) <= snap) h[i] = b[i];
         else remain.push(i);
       }
       changedIdx.push(i);

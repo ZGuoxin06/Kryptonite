@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { brushScale, skillBrushScale, gestureBrushScale, PLANET_RADIUS, POWER, RINGS, SEGMENTS, SKILLS } from '../core/config.js';
+import { brushScale, skillBrushScale, gestureBrushScale, clampSkillRadius, PLANET_RADIUS, POWER, RINGS, SEGMENTS, SKILLS } from '../core/config.js';
 import { craterVolume, planBurst } from '../fx/ejectaMath.js';
 import { strikeFor } from '../core/force.js';
 
@@ -49,11 +49,18 @@ export class SkillSystem {
 
     const hasFx = !!(this.fx && typeof this.fx.impact === 'function');
     // 手势通道用固定笔刷（不跟随滑块）；键鼠仍走 skillBrushScale
-    const brushMul = opts.gesture ? gestureBrushScale(skill) : skillBrushScale(skill);
+    const rawMul = opts.gesture ? gestureBrushScale(skill) : skillBrushScale(skill);
+    // 坑口半径夹在技能各自的合理区间内：太小（<5 个顶点）会渲染成放射状尖刺，
+    // 太大（最大笔刷下 reach 会到 131°）会一次性挖掉大半个星球、自愈与 chunk 重建都跟不上。
+    const powerMul = POWER.radiusBase + POWER.radiusGain * p;
+    const radius = clampSkillRadius(skill, cfg.radius * rawMul * strike.brush * powerMul);
+    // 反算回「等效笔刷倍率」：后面 spread / 特效尺寸都用它，
+    // 这样特效与碎片的散布范围和真实坑口保持一致，不会出现「坑大特效小」。
+    const brushMul = radius / (cfg.radius * strike.brush * powerMul);
     const job = {
       done: false,
       ttl: 0.95, // 用游戏 dt 计时（与特效同一时钟），远长于最长动画 0.54s
-      skill, d, p, cfg, strike, opts, hasFx, brushMul,
+      skill, d, p, cfg, strike, opts, hasFx, brushMul, radius,
       resolve: null,
     };
     job.resolve = () => {
@@ -93,7 +100,7 @@ export class SkillSystem {
       : (this._volBefore = new Float32Array(this.planet.count));
     volBefore.set(this.planet.heights);
 
-    const radius = cfg.radius * brushMul * strike.brush * (POWER.radiusBase + POWER.radiusGain * p);
+    const radius = job.radius;
     const count = Math.max(3, Math.round(cfg.fragments * strike.brush * (POWER.fragmentBase + POWER.fragmentGain * p)));
     const depthScale = PLANET_RADIUS;
     let slashSpan = 4 * 0.043; // 沟壑半跨度，slash 分支会按实际采样更新

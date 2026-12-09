@@ -1,4 +1,4 @@
-import { BRUSH, ECO_TREE_INTEGRITY, TIME, skillBrush } from '../core/config.js';
+import { BRUSH, ECO_TREE_INTEGRITY, TIME, effectiveSkillBrush } from '../core/config.js';
 
 /** 完整度状态：阈值见 Hud#setIntegrity */
 const INTEGRITY_LABEL = {
@@ -8,6 +8,9 @@ const INTEGRITY_LABEL = {
   hurt: '破损',
   broken: '崩坏',
 };
+
+/** 笔刷读数里标注「实际生效笔刷」时用的单字标签 */
+const SKILL_SHORT = { punch: '拳', slash: '斩', boom: '爆', laser: '指' };
 
 /** DOM HUD：生态值、星球完整度、粘土存量、输入源、技能冷却 */
 export class Hud {
@@ -102,18 +105,20 @@ export class Hud {
 
   /**
    * 笔刷显示。滑块是“全局角度”，但圆点/读数要画当前技能真正生效的笔刷：
-   * 爆炸默认 0.001（针眼）、一阳指 0.012，都远小于滑块值；若不区分，
-   * 就会出现“圆点显示中等、砸下去却是针眼”的错位。手动调过滑块后所有技能
-   * 都跟随滑块（skillBrush 内部已处理），此时圆点与滑块自然重新一致。
+   * 爆炸默认远小于滑块值、一阳指约为滑块的一半；若不区分，
+   * 就会出现“圆点显示中等、砸下去却不是这个尺寸”的错位。
+   * 读数取 effectiveSkillBrush —— 已含坑口半径的上下限夹紧，与真实坑口同源。
+   * 手动调过滑块后所有技能都跟随滑块，此时圆点与滑块自然重新一致。
    */
   setBrush(angle) {
     const a = Number(angle);
-    const effective = skillBrush(this.activeSkill);
-    // 读数显示全局角度（拖动的就是它）；专属笔刷技能在旁边标注实际生效值
+    const effective = effectiveSkillBrush(this.activeSkill);
+    // 读数显示全局角度（拖动的就是它）；实际生效值与滑块不同时在旁边标注
     if (this.brushVal) {
-      const own = skillBrush(this.activeSkill);
+      const own = effectiveSkillBrush(this.activeSkill);
+      const tag = SKILL_SHORT[this.activeSkill] || '';
       this.brushVal.textContent = Math.abs(own - a) > 1e-6
-        ? `${a.toFixed(3)} · ${this.activeSkill === 'boom' ? '爆' : '指'}${own.toFixed(3)}`
+        ? `${a.toFixed(3)} · ${tag}${own.toFixed(3)}`
         : a.toFixed(3);
     }
     // 键盘 / 滚轮改动笔刷时滑块也跟着走（程序赋值不会触发 input 事件）

@@ -227,12 +227,15 @@ export class Game {
   addLights() {
     // 主光偏左上前方、补光放右后：让明暗交界落在球面中线，粘土球更立体
     this.scene.add(new THREE.AmbientLight(0x2a3a52, 0.7));
+    // 天光/地面反光：把「只有环境光」的暗部（尤其是碎石影子里的地表）抬起来，
+    // 免得影子把地表颜色吃成纯黑
+    this.scene.add(new THREE.HemisphereLight(0xa9d2ff, 0x3b3026, 0.55));
 
-    const key = new THREE.DirectionalLight(0xfff3e2, 3.35);
+    const key = new THREE.DirectionalLight(0xfff3e2, 3.0);
     key.position.set(-4.5, 4.5, 5.5);
-    // 只让主光投影：阴影相机紧贴星球+近地轨道，1024 贴图足够小石块的影子
+    // 只让主光投影：阴影相机紧贴星球+近地轨道
     key.castShadow = true;
-    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.near = 0.5;
     key.shadow.camera.far = 22;
     key.shadow.camera.left = -7;
@@ -242,6 +245,7 @@ export class Game {
     key.shadow.bias = -0.0008;
     key.shadow.normalBias = 0.028;
     key.shadow.radius = 3; // PCF 软阴影半径：石块影子边缘柔和不死黑
+    key.shadow.intensity = 0.72; // 影子只压掉七成主光：影子是「读得出形状」的暗区，不是黑洞
     this.scene.add(key);
 
     const fill = new THREE.DirectionalLight(0x86d4ff, 1.15);
