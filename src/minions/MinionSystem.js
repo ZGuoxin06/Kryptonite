@@ -829,14 +829,18 @@ export class MinionSystem {
     if (!(crater.volume > 0)) crater.volume = Math.max(1e-6, 0.5 * bowlArea * crater.initialDepth);
     if (remaining <= CRATER_FILL.minDepth * PLANET_RADIUS) return 0;
 
-    // 每趟抬升按剩余坑深分摊；落点分散导致坑心只吃到一部分，乘补偿系数
+    // 每趟抬升按剩余坑深分摊；落点分散导致坑心只吃到一部分，乘补偿系数。
+    // 补偿系数压到 0.9：坑要留得住 —— 小人搬土是「慢慢补」的视觉表现，
+    // 一趟填掉三成多的话，一记爆炸的坑十几秒就被抹平了。
     const share = 1 / Math.max(2, CRATER_FILL.tripsPerCrater);
     const a = spot.angleTo(crater.dir);
     const t = clamp(a / Math.max(0.001, crater.radius * 2.8), 0, 1);
     const localDepth = crater.initialDepth * Math.pow(Math.cos(t * Math.PI * 0.5), 2);
     const fill = clamp(
-      Math.min(remaining * share * 2.2, localDepth),
-      PLANET_RADIUS * 0.0008,
+      Math.min(remaining * share * 0.9, localDepth),
+      // 下限只防「一趟等于没填」，不能高到盖过 share：0.0008R 时浅坑每趟都被抬到
+      // 下限，调小 share（放慢恢复）几乎无效。0.0003R 让 share 真正说了算。
+      PLANET_RADIUS * 0.0003,
       Math.min(remaining, PLANET_RADIUS * 0.03),
     );
 

@@ -733,6 +733,8 @@ export class Fragments {
       }
     }
 
+    // 落地/贴地石块互挤，避免堆叠穿插
+    this._separateRocks();
     // 接触阴影跟随静止落地的石块（每帧全量重写槽位，items 重排也不受影响）
     this._syncContactShadows();
 
@@ -827,6 +829,115 @@ export class Fragments {
     this.group.add(mesh);
     this.items.push(item);
     return item;
+  }
+
+  /** 技能命中把附近已落地/贴地的石块再次掀飞（否则坑炸开后旧石头悬空/嵌土） */
+  blastAt(dir, angle, impulse, power = 1) {
+    if (!dir) return 0;
+    const d = _blastDir.copy(dir).normalize();
+    const cosA = Math.cos(Math.min(Math.PI, angle));
+    let n = 0;
+    for (const f of this.items) {
+      if (f.dead || f.claimed || f.phase === 'gather') continue;
+      if (!f.resting && !f.grounded && f.radius > PLANET_RADIUS * 1.3) continue;
+      const dot = clamp(f.dir.dot(d), -1, 1);
+      if (dot < cosA) continue;
+      const fall = 1 - Math.acos(dot) / Math.max(1e-4, angle);
+      f.resting = false;
+      f.grounded = false;
+      f.groundTime = 0;
+      f.phase = 'fly';
+      f.t = 0;
+      f.flightDur = 0.25;
+      _radial.copy(f.dir);
+      _t1.set(0, 1, 0).cross(_radial);
+      if (_t1.lengthSq() < 1e-8) _t1.set(1, 0, 0).cross(_radial);
+      _t1.normalize();
+      _t2.crossVectors(_radial, _t1).normalize();
+      const ang = Math.random() * TAU;
+      _tangent.copy(_t1).multiplyScalar(Math.cos(ang)).addScaledVector(_t2, Math.sin(ang)).normalize();
+      const sp = impulse * (0.5 + 0.7 * fall) * (0.7 + 0.5 * power);
+      f.vel.copy(_radial).multiplyScalar(sp).addScaledVector(_tangent, sp * 0.45);
+      f.spinX += (Math.random() - 0.5) * 6;
+      f.spinY += (Math.random() - 0.5) * 6;
+      n += 1;
+    }
+    return n;
+  }
+
+  /** 屏幕空间拾取一颗可交互的落地石块（玩家点它即踢飞）；未命中返回 null。
+   *  用投影距离而非射线求交：落地石块小且贴地，射线求交受矩阵刷新时序影响易漏，
+   *  屏幕空间"点到的就是看到的"更稳。 */
+  pickResting(camera, ndc) {
+    let best = null;
+    let bestD = Infinity;
+    const v = new THREE.Vector3();
+    const tanHalf = Math.tan(((camera.fov * Math.PI) / 180) / 2);
+    for (const f of this.items) {
+      if (f.dead || f.claimed || !f.resting || f.solid === false) continue;
+      f.mesh.getWorldPosition(v);
+      const dist = v.distanceTo(camera.position);
+      v.project(camera);
+      if (v.z < -1 || v.z > 1) continue;
+      const d = Math.hypot(v.x - ndc.x, v.y - ndc.y);
+      const thr = Math.max(0.035, ((f.size * 1.4) / Math.max(0.1, dist)) / tanHalf);
+      if (d < thr && d < bestD) {
+        bestD = d;
+        best = f;
+      }
+    }
+    return best ? { item: best, point: best.mesh.position.clone() } : null;
+  }
+
+  /** 落地/贴地石块互相挤开，避免堆叠时互相穿插（粗网格邻域，O(n·k)） */
+  _separateRocks() {
+    const list = this.items.filter((f) => !f.dead && (f.resting || f.grounded));
+    if (list.length < 2) return;
+    const BINS = 24;
+    const binOf = (d) => {
+      const lat = Math.asin(clamp(d.y, -1, 1));
+      const lon = Math.atan2(d.z, d.x);
+      const yi = clamp(Math.floor(((lat + Math.PI / 2) / Math.PI) * BINS), 0, BINS - 1);
+      const xi = ((Math.floor(((lon + Math.PI) / TAU) * BINS) % BINS) + BINS) % BINS;
+      return [yi, xi];
+    };
+    const grid = new Map();
+    for (const f of list) {
+      const [yi, xi] = binOf(f.dir);
+      const k = yi * BINS + xi;
+      if (!grid.has(k)) grid.set(k, []);
+      grid.get(k).push(f);
+    }
+    for (const f of list) {
+      const [yi, xi] = binOf(f.dir);
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const yj = yi + dy;
+        if (yj < 0 || yj >= BINS) continue;
+        for (let dx = -1; dx <= 1; dx += 1) {
+          const xj = (xi + dx + BINS) % BINS;
+          const cell = grid.get(yj * BINS + xj);
+          if (!cell) continue;
+          for (const o of cell) {
+            if (o === f) continue;
+            const minD = (f.size + o.size) * 0.9;
+            const dist = f.mesh.position.distanceTo(o.mesh.position);
+            if (dist >= minD || dist < 1e-6) continue;
+            _tangent.copy(f.mesh.position).sub(o.mesh.position);
+            _radial.copy(f.dir);
+            _tangent.addScaledVector(_radial, -_tangent.dot(_radial));
+            if (_tangent.lengthSq() < 1e-8) continue;
+            _tangent.normalize();
+            const push = (minD - dist) * 0.5;
+            f.mesh.position.addScaledVector(_tangent, push);
+            o.mesh.position.addScaledVector(_tangent, -push);
+            f.dir.copy(f.mesh.position).normalize();
+            o.dir.copy(o.mesh.position).normalize();
+            f.radius = f.mesh.position.length();
+            o.radius = o.mesh.position.length();
+          }
+        }
+      }
+    }
   }
 
   claimable() {

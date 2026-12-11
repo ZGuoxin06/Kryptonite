@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MIN_HEIGHT, PLANET_RADIUS, RINGS, SEGMENTS, SELF_HEAL, SHEAR, SURFACE_CRUST } from '../core/config.js';
 import { buildChunk, chunkBlockSize, normalAt } from './chunkMath.js';
 import { createClayTexture } from './clayMaterial.js';
+import { applyEarthSurface } from './earthSurface.js';
 
 /**
  * 星球：低模球体 + 球面高度场 + 12° chunk 增量重建。
@@ -142,6 +143,12 @@ export class Planet {
       this.heights[i] = hh;
     }
 
+    // 逐顶点「被挖开多少」= 基准高度 - 当前高度，随 chunk 重建一起更新。
+    // 坑壁层理用它驱动，而不是拿「到球心的距离」去猜：基底本身有 ±0.07 的起伏，
+    // 按距离判会把低洼的完好地表也染成土色，按真实挖深判则只在挖开的地方上色。
+    this.dug = new THREE.BufferAttribute(new Float32Array(this.count), 1);
+    this.geometry.setAttribute('dug', this.dug);
+
     // 粘土材质：哑光陶土，程序化贴图 + 凹凸，不加载外部纹理
     const clayMap = createClayTexture();
     const material = new THREE.MeshStandardMaterial({
@@ -152,6 +159,65 @@ export class Planet {
       metalness: 0,
       dithering: true,
     });
+
+    // 挖开的地表按半径画沉积层理：越深越暗、越偏岩灰。
+    // 球面贴图只有一个经纬度 UV，坑壁越陡，贴图沿径向被拉伸得越厉害（一道道竖条纹）。
+    // 层理是逐片元按「到球心的距离」算的，与 UV 无关，陡壁上依然清晰，
+    // 于是把拉伸的条纹盖掉，同时让「挖开了能看进地里」这件事读得出来。
+    material.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float dug;\nvarying vec3 vObjPos;\nvarying float vDug;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjPos = position;\nvDug = dug;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec3 vObjPos;
+          varying float vDug;
+          // 三维值噪声：按物体空间位置取样，坑壁再陡也不会被拉伸
+          float krHash(vec3 p) {
+            p = fract(p * 0.3183099 + 0.1);
+            p *= 17.0;
+            return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+          }
+          float krNoise(vec3 x) {
+            vec3 i = floor(x);
+            vec3 f = fract(x);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(
+              mix(mix(krHash(i), krHash(i + vec3(1, 0, 0)), f.x),
+                  mix(krHash(i + vec3(0, 1, 0)), krHash(i + vec3(1, 1, 0)), f.x), f.y),
+              mix(mix(krHash(i + vec3(0, 0, 1)), krHash(i + vec3(1, 0, 1)), f.x),
+                  mix(krHash(i + vec3(0, 1, 1)), krHash(i + vec3(1, 1, 1)), f.x), f.y),
+              f.z);
+          }`,
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          {
+            // 真实挖深（基准 - 当前），逐片元插值；低于 0.012 视作没动过
+            float depth = max(vDug, 0.0);
+            float k = smoothstep(0.012, 0.085, depth);
+            if (k > 0.0) {
+              vec3 nd = normalize(vObjPos);
+              // 层带随方位扭曲：两档低频扰动，把同心圆打散成跟着地形走的岩层
+              float wob = sin(nd.x * 9.0 + nd.y * 7.0) * 0.6 + sin(nd.z * 11.0 - nd.y * 5.0) * 0.4;
+              float wob2 = sin(nd.x * 23.0 - nd.z * 17.0) * 0.5 + sin(nd.y * 29.0 + nd.x * 13.0) * 0.5;
+              float dd = depth + wob * 0.045 + wob2 * 0.016;
+              float band = sin(dd * 24.0);
+              float fine = sin(dd * 67.0 + wob * 2.7);
+              // 砂砾颗粒：位置噪声，避免层带光滑得像塑料
+              float grain = krNoise(vObjPos * 30.0) - 0.5;
+              float lump = krNoise(vObjPos * 7.0) - 0.5;
+              vec3 soil = mix(vec3(0.46, 0.36, 0.26), vec3(0.23, 0.21, 0.21), smoothstep(0.05, 2.8, depth));
+              vec3 col = soil * (0.88 + 0.10 * band + 0.05 * fine + 0.16 * grain + 0.12 * lump);
+              diffuseColor.rgb = mix(diffuseColor.rgb, col, k * 0.94);
+            }
+          }`,
+        );
+    };
+    material.customProgramCacheKey = () => 'planet-strata';
 
     this.mesh = new THREE.Mesh(this.geometry, material);
     this.mesh.receiveShadow = true; // 接收碎石在地表投下的影子
@@ -267,6 +333,9 @@ export class Planet {
     this._ready = []; // { id, pos, nor } 已算出、待应用
 
     this.group.add(this.mesh, halo, haloOuter, this.flash.mesh);
+    // 真实地球表面外观：Blue Marble 昼面 + 城市灯光夜面 + 程序化云层。
+    // 纯视觉层：几何、高度场、deform/自愈/Worker 等物理路径一概不动。
+    this.clouds = applyEarthSurface(this);
     this.rebuildAll(); // 初始全量构建（一次性，主线程）
     this._initWorker(); // 之后的增量重建走 Worker（不可用则保持主线程模式）
   }
@@ -402,7 +471,20 @@ export class Planet {
         // 绝不被抬高，否则点状坑（半径 < 网格间距）会把整趟土堆到相邻一两个顶点上，
         // 渲染出来就是坑边一圈鼓包/放射状尖刺。挖坑和玩家手动堆土不传，行为不变。
         let next = Math.max(MIN_HEIGHT, h[i] + amount * falloff);
-        if (capField && next > capField[i]) next = capField[i];
+        if (capField) {
+          const cap = capField[i];
+          const deficit = cap - h[i]; // 离基准面还差多少（坑里为正）
+          if (deficit > 0) {
+            // 软上限：抬升量按 1-exp(-u/缺口) 饱和，永不越过基准面。
+            // 旧的硬夹紧 min(next, cap) 会把整趟土压成一块「与基准面齐平的平顶圆盘」，
+            // 圆盘边界就是一圈硬边；多个落点叠在一起就是坑里一串锯齿状的「刺」。
+            // 指数饱和在缺口趋近 0 时抬升量也平滑趋近 0，圆盘边缘自然融进坑壁。
+            const u = amount * falloff;
+            next = u > 0 ? h[i] + deficit * (1 - Math.exp(-u / deficit)) : h[i];
+          } else if (next > cap) {
+            next = cap; // 已高于基准（玩家堆的土）：保持原有行为，压回基准
+          }
+        }
         if (next === h[i]) continue;
         h[i] = next;
         // 只有挖坑（负增量）才登记自愈：玩家手动堆土是创作，不自动抹平。
@@ -458,6 +540,9 @@ export class Planet {
     const nor = this.geometry.attributes.normal;
     const pa = pos.array;
     const na = nor.array;
+    const dug = this.dug.array;
+    const bh = this.baseHeights;
+    const hh = this.heights;
     const iy = (chunkId / CHUNK_X) | 0;
     const ix = chunkId - iy * CHUNK_X;
     const r0 = iy * ROWS_PER_CHUNK;
@@ -473,9 +558,14 @@ export class Planet {
       pos.addUpdateRange(dst, rowFloats);
       nor.addUpdateRange(dst, rowFloats);
       src += rowFloats;
+      // 挖深属性同步（着色器按它画层理），与位置同一批顶点
+      const i0 = row * COLS + c0;
+      for (let k = 0; k <= COLS_PER_CHUNK; k++) dug[i0 + k] = bh[i0 + k] - hh[i0 + k];
+      this.dug.addUpdateRange(i0, COLS_PER_CHUNK + 1);
     }
     pos.needsUpdate = true;
     nor.needsUpdate = true;
+    this.dug.needsUpdate = true;
 
     const ms = performance.now() - t0;
     const st = this.stats;
@@ -495,6 +585,7 @@ export class Planet {
     const nor = this.geometry.attributes.normal;
     const pa = pos.array;
     const na = nor.array;
+    const dug = this.dug.array;
     const out = this._norm3;
     for (let row = 0; row < ROWS; row++) {
       for (let col = 0; col < COLS; col++) {
@@ -507,12 +598,15 @@ export class Planet {
         na[i * 3] = out[0];
         na[i * 3 + 1] = out[1];
         na[i * 3 + 2] = out[2];
+        dug[i] = this.baseHeights[i] - this.heights[i];
       }
     }
     pos.clearUpdateRanges();
     nor.clearUpdateRanges();
+    this.dug.clearUpdateRanges();
     pos.needsUpdate = true;
     nor.needsUpdate = true;
+    this.dug.needsUpdate = true;
   }
 
   /** 开发期自检：经度接缝两侧位置/法线是否一致（基准页会调用） */
@@ -718,7 +812,7 @@ export class Planet {
 
   /** 从星球贴图取某方向的土色：草地→绿、海洋→蓝、极地→白；越深越混入岩灰。 */
   surfaceColorAt(dir, depth = 0) {
-    const img = this.mesh?.material?.map?.image;
+    const img = this._colorCanvas || this.mesh?.material?.map?.image;
     if (!img?.width || !img?.height) return new THREE.Color(0xb98a63);
     const len = Math.hypot(dir.x, dir.y, dir.z) || 1;
     const theta = Math.acos(clamp(dir.y / len, -1, 1));
@@ -901,6 +995,9 @@ export class Planet {
 
     const s = clamp(this.squash, -0.25, 0.25);
     this.mesh.scale.set(1 - s * 0.5, 1 + s, 1 - s * 0.5);
+
+    // 云层缓慢漂移（纯视觉，不参与任何物理/拾取）
+    if (this.clouds) this.clouds.rotation.y += dt * 0.01;
 
     if (dt > 0.0005) {
       const inst = Math.min(1 / dt, 240);

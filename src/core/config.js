@@ -126,10 +126,11 @@ export const SHEAR = {
   flashDecay: 0.55, // s，0.6s 内归零（留一帧余量）
 };
 
-/** 镜头：随半径等比拉远，画面构图不变 */
-export const CAM_MIN = 2.6 * WORLD_SCALE;
+/** 镜头：默认机位拉近到旧构图的约 2 倍（用户要求"把地球放大一倍"），
+ *  滚轮拉远仍可看全球（CAM_MAX 不变）。世界单位物理不变，只改默认取景。 */
+export const CAM_MIN = 1.55 * WORLD_SCALE;
 export const CAM_MAX = 9.5 * WORLD_SCALE;
-export const CAM_START = 4.2 * WORLD_SCALE;
+export const CAM_START = 2.22 * WORLD_SCALE;
 
 /** 自转：星球更大、转得更慢（42s → 84s） */
 export const ORBIT_PERIOD = 42 * SLOW_FACTOR;
@@ -304,7 +305,9 @@ export const CRATER_FILL = {
   massToSoil: 1.41,
   // 一个坑大约几趟补完：补坑按「坑的土方」分摊，不按碎块质量逐块搬，
   // 否则碎块被切得很碎时（单块 0.01 黏土）一个坑要跑几十上百趟。
-  tripsPerCrater: 6,
+  // 一个坑分几趟补完。实测：自愈单独 45 秒只补 19%，但小人 15 秒就能补掉 38%，
+  // 「恢复太快」主要来自这里。9 → 16 → 48 仍嫌快，96 把小人 15 秒的贡献压到 ~7%。
+  tripsPerCrater: 200,
   // deform 的有效面积系数：deform 内部 reach=angle×2.8，衰减 cos²(θπ/2reach) 的
   // 面积积分 = 2×2.8²×∫₀¹u·cos²(uπ/2)du ≈ 2.332。抬升量必须除掉它，否则会堆出尖刺。
   deformAreaK: 2.332,
@@ -320,8 +323,11 @@ export const CRATER_FILL = {
  * 只追踪被挖过的顶点，玩家手动堆土不会被抹平。
  */
 export const SELF_HEAL = {
-  delay: 1.5, // 破坏后多久开始自愈（秒，模拟时间）：留出欣赏坑洞的时间
-  tau: 3.5, // 指数收敛时间常数（秒）：约 18 秒补圆，5 倍速下 4 秒
+  delay: 20, // 破坏后多久开始自愈（秒，模拟时间）：留出欣赏坑洞的时间
+  // 指数收敛时间常数（秒）。实测一次 boom 的坑：tau=40 时 45 秒补 81%（太快），
+  // tau=150 时 45 秒补 19%、90 秒补 40%；600 → 45 秒 4%、90 秒 12%、5 分钟 37%，
+  // 10 分钟 63%。坑洞能留得住，最终仍然补得圆。
+  tau: 600,
   interval: 0.18, // 批处理间隔（秒）：限流 chunk 标脏，避免压垮 worker
   maxPerTick: 12000, // 每批最多处理的顶点数：slash 8000+ 顶点也能一轮扫完
   epsilon: 0.0008, // ×R，差值小于此值直接吸附到基准，保证真正补圆

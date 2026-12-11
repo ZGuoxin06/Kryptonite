@@ -281,7 +281,9 @@ function randomDirAround(center, maxAngle, rnd, out, t1, t2) {
 /* 特效系统                                                            */
 /* ------------------------------------------------------------------ */
 
-const DEBRIS_POOL = 96;
+// 命中瞬间的爆裂碎岩池：一次大爆炸要能同时喷出几十块，才读得出「石头被炸裂」，
+// 连击时上一发的碎岩还没落完就要有槽位可用，池子给到 220。
+const DEBRIS_POOL = 320;
 // 碎石落地溅射：独立池，不和技能碎屑/实体碎石抢槽位。
 // 贴着地表切向飞散的一圈小石屑，寿命短、数量多，专门强化"落地砸出一蓬碎石"的观感。
 const SPLASH_POOL = 220;
@@ -490,7 +492,8 @@ export class ImpactFx {
 
   _addDecal(mat, g, center, capAngle, opts = {}) {
     const geo = this._capGeometry(g, center, capAngle, opts);
-    const mesh = new THREE.Mesh(geo, mat);
+    // 每片独立材质克隆：才能按片淡出（共享材质会一起变透明）
+    const mesh = new THREE.Mesh(geo, mat.clone());
     mesh.renderOrder = this.decalOrder.get(mat) ?? 3;
     mesh.frustumCulled = false;
     // 等贴片附近的 chunk 重建完再显形：命中瞬间由闪光/碎屑/冲击波接管，
@@ -498,11 +501,12 @@ export class ImpactFx {
     const ready = !this._localPending(center, capAngle + 0.2);
     mesh.visible = ready;
     this.root.add(mesh);
-    this.decals.push({ mesh, center: center.clone(), cap: capAngle, born: this.time, shown: ready });
+    this.decals.push({ mesh, center: center.clone(), cap: capAngle, born: this.time, shown: ready, life: opts.life ?? 12 });
     while (this.decals.length > this.maxDecals) {
       const old = this.decals.shift();
       this.root.remove(old.mesh);
       old.mesh.geometry.dispose();
+      old.mesh.material.dispose();
     }
   }
 
@@ -518,6 +522,39 @@ export class ImpactFx {
       flatShading: true,
     });
     this.rimRocks = [];
+    this._rimMatCache = new Map();
+  }
+
+  /** 坑缘碎石按当地地表取色（草地炸出绿边、冰盖炸出白边），混一点岩棕 */
+  _rimMatFor(dir) {
+    const rock = new THREE.Color(0x6f4830);
+    const base = rock.clone();
+    const surf = this.planet && typeof this.planet.surfaceColorAt === 'function'
+      ? this.planet.surfaceColorAt(dir, 0)
+      : null;
+    if (surf) {
+      base.lerp(surf, 0.55);
+      // 海面取色是深蓝，混 55% 出来是暗紫石块：既不像岩石，也和坑壁露出的岩土色对不上。
+      // 比岩棕更暗的结果一律退回岩棕 —— 草地/冰盖那种比岩棕更亮的地表色照旧保留。
+      const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+      if (lum(base) < lum(rock)) base.copy(rock);
+    }
+    const key = base.getHex();
+    let mat = this._rimMatCache.get(key);
+    if (!mat) {
+      // 同碎屑：蓝色环境光下背光面会糊成深蓝剪影，给一点暖色自发光托底
+      mat = new THREE.MeshStandardMaterial({
+        color: key,
+        roughness: 0.42,
+        metalness: 0.04,
+        flatShading: true,
+        emissive: 0x3a2212,
+        emissiveIntensity: 1.0,
+      });
+      if (this._rimMatCache.size > 64) this._rimMatCache.clear();
+      this._rimMatCache.set(key, mat);
+    }
+    return mat;
   }
 
   _spawnRimRocks(center, angle, count, sizeScale = 1) {
@@ -527,7 +564,7 @@ export class ImpactFx {
       const dir = randomDirAround(center, angle * (0.75 + rnd() * 0.45), rnd, this._v, this._t1, this._t2);
       const h = g ? this._sampleH(g, dir) : this._surfaceAt ? this._surfaceAt(dir) : 0;
       const s = PLANET_RADIUS * (0.018 + rnd() * 0.032) * sizeScale;
-      const mesh = new THREE.Mesh(this.rimRockGeo, this.rimRockMat);
+      const mesh = new THREE.Mesh(this.rimRockGeo, this._rimMatFor(dir));
       mesh.scale.set(s * (0.8 + rnd() * 0.6), s * (0.5 + rnd() * 0.5), s * (0.8 + rnd() * 0.6));
       mesh.position.copy(dir).multiplyScalar(PLANET_RADIUS + h + s * 0.3);
       mesh.quaternion.setFromUnitVectors(this._zAxis, dir);
@@ -709,12 +746,23 @@ export class ImpactFx {
   /* ---------------- 碎屑 ---------------- */
 
   _buildDebris(tex) {
-    const geo = new THREE.IcosahedronGeometry(1, 0);
+    // 细分 1（80 面）+ 按顶点位置做确定性扰动。
+    // 原来用 detail 0 并逐顶点独立随机缩放：二十面体在 three 里是非索引几何，
+    // 同一个角上的三个顶点各拿到不同缩放 → 面与面之间被拉出裂缝，
+    // 碎屑看起来是一堆互相错开的三角形纸片，而不是一块石头。
+    // 改成按「坐标取整后的哈希」给扰动，同一角上的重复顶点拿到同一个值，面不会裂。
+    const geo = new THREE.IcosahedronGeometry(1, 1);
     const pos = geo.attributes.position;
-    const rnd = makeRng(4321);
+    const hash = (x, y, z) => {
+      const h = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + 4.13) * 43758.5453;
+      return h - Math.floor(h);
+    };
     for (let i = 0; i < pos.count; i += 1) {
-      const s = 0.62 + rnd() * 0.75;
-      pos.setXYZ(i, pos.getX(i) * s, pos.getY(i) * s * 0.86, pos.getZ(i) * s);
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const s = 0.78 + hash(Math.round(x * 1000), Math.round(y * 1000), Math.round(z * 1000)) * 0.36;
+      pos.setXYZ(i, x * s, y * s * 0.86, z * s);
     }
     geo.computeVertexNormals();
 
@@ -723,6 +771,10 @@ export class ImpactFx {
       roughness: 0.96,
       metalness: 0.02,
       flatShading: true,
+      // 环境光/补光偏蓝，碎屑背光面只吃得到蓝光会变成深蓝小点（和海水一个色，看不见）。
+      // 给一点暖色自发光当反弹光，碎屑在任何角度都读得出是「炸出来的土石」。
+      emissive: 0x4d2e18,
+      emissiveIntensity: 1.0,
     });
     const mesh = new THREE.InstancedMesh(geo, mat, DEBRIS_POOL);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -758,7 +810,7 @@ export class ImpactFx {
     }
   }
 
-  _spawnDebris(center, maxAngle, count, speedScale) {
+  _spawnDebris(center, maxAngle, count, speedScale, sizeScale = 1) {
     const g = this._grid;
     const rnd = this.rng;
     for (let n = 0; n < count; n += 1) {
@@ -777,20 +829,27 @@ export class ImpactFx {
       // 否则一出生就低于落回判定线，被当成落地直接回收（实测 slash/boom 全灭）。
       p.pos.copy(dir).multiplyScalar(PLANET_RADIUS + Math.max(h, 0) + 0.02 * WORLD_SCALE);
       p.ground = PLANET_RADIUS + h + 0.015 * WORLD_SCALE;
-      const out = (0.45 + rnd() * 0.95) * speedScale * WORLD_SCALE;
-      const tang = (rnd() - 0.5) * 0.8 * WORLD_SCALE;
+      const out = (0.3 + rnd() * 0.95) * speedScale * WORLD_SCALE;
+      const tang = (rnd() - 0.5) * 1.1 * WORLD_SCALE;
       p.vel.copy(dir).multiplyScalar(out);
       p.vel.addScaledVector(this._t1, tang);
       p.vel.addScaledVector(this._t2, (rnd() - 0.5) * 0.8 * WORLD_SCALE);
       p.rot.set(rnd() * TAU, rnd() * TAU, rnd() * TAU);
       p.rate.set((rnd() - 0.5) * 16, (rnd() - 0.5) * 16, (rnd() - 0.5) * 16);
       p.age = 0;
-      p.life = 0.65 + rnd() * 0.85;
-      p.size = (0.016 + rnd() * 0.03) * WORLD_SCALE;
+      // 滞空拉长：原来 0.8~1.8s，碎屑刚散开就消失，爆裂只剩闪光；
+      // 1.3~2.8s 够它们飞出去再落回坑边，看得出「炸开 → 飞散 → 落回」。
+      p.life = 1.3 + rnd() * 1.5;
+      // 尺寸分布偏长尾：多数是小碎屑，少数几块大的撑起「炸裂」的轮廓。
+      // 上限按默认机位（离地表 2.6）收敛：原来最大 0.066·3·1.35 ≈ 0.27 世界单位，
+      // 离镜头 2 个单位时直径占屏幕高度三分之一，是「糊脸」而不是「碎屑」。
+      // 0.026 → 最大约 0.14，仍明显比飞行碎石大一号，但不再挡住坑。
+      p.size = (0.010 + Math.pow(rnd(), 2.2) * 0.026) * WORLD_SCALE * sizeScale;
       p.active = true;
 
       const color = new THREE.Color();
-      color.setHSL(0.055 + rnd() * 0.03, 0.28 + rnd() * 0.22, 0.15 + rnd() * 0.3);
+      // 亮度整体抬高：原来 0.15~0.45 的土色在蓝色环境光下几乎和海面同色。
+      color.setHSL(0.055 + rnd() * 0.035, 0.34 + rnd() * 0.26, 0.3 + rnd() * 0.32);
       this.debrisMesh.setColorAt(slot, color);
     }
     if (this.debrisMesh.instanceColor) this.debrisMesh.instanceColor.needsUpdate = true;
@@ -842,6 +901,9 @@ export class ImpactFx {
       roughness: 0.94,
       metalness: 0.02,
       flatShading: true,
+      // 同碎屑：蓝色环境光下背光面会变成和海面同色的深蓝小三角，给一点暖色自发光托底
+      emissive: 0x4d2e18,
+      emissiveIntensity: 1.0,
     });
     const mesh = new THREE.InstancedMesh(geo, mat, SPLASH_POOL);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -910,7 +972,7 @@ export class ImpactFx {
       p.active = true;
 
       const color = new THREE.Color();
-      color.setHSL(0.055 + rnd() * 0.035, 0.26 + rnd() * 0.24, 0.2 + rnd() * 0.32);
+      color.setHSL(0.055 + rnd() * 0.035, 0.34 + rnd() * 0.26, 0.3 + rnd() * 0.3);
       this.splashMesh.setColorAt(slot, color);
     }
     if (this.splashMesh.instanceColor) this.splashMesh.instanceColor.needsUpdate = true;
@@ -1748,14 +1810,14 @@ export class ImpactFx {
       this._spawnDust(
         d,
         meteor ? 0.08 : 0.045,
-        meteor ? 2 : 1,
-        meteor ? 0.5 : 0.28,
+        meteor ? 3 : 1,
+        meteor ? 0.7 : 0.28,
         0xc9a279,
       );
       if (meteor) {
         // 溅射石屑由 splash() 每次落地直接触发（见 Game.onSurfaceImpact，不受节流）；
         // 这里只补少量抛起的碎块 + 冲击波/尘雾，作为节流后的重反馈。
-        this._spawnDebris(d, 0.07, 3 + Math.round(4 * p), 0.45);
+        this._spawnDebris(d, 0.07, 14 + Math.round(12 * p), 0.45);
         // 只有砸得够重才留一个很浅的坑心，避免每次碎片弹跳都在星球上堆黑点
         if (p > 0.55) {
           this._addDecal(this.mats.pit, g, d, 0.03 + 0.03 * p, { lift: 0.009, rings: 3, segs: 10 });
@@ -1795,10 +1857,14 @@ export class ImpactFx {
         });
       }
       const S = (0.42 + 0.22 * p) * Math.min(1.6, boost) * vs;
-      // 假碎石只留极少量当冲击尘屑——飞出去的石头主体交给 Ejecta 的真实实体块，
-      // 否则玩家看到满屏粒子碎石、却找不到一块真正从地表剥离的实体。
-      this._spawnDebris(d, 0.2 * vs, Math.round((5 + 4 * p) * boost), 0.9 * Math.min(1.4, boost));
+      // 爆裂碎岩：命中瞬间从坑沿往外喷的一蓬石头，是「炸裂」的第一眼读数。
+      // 真实飞出去的实体土块交给 Ejecta，但它们要飞一段才看得出；这里的碎岩负责
+      // 命中那一帧的冲击感，所以数量给足（一次 boom 约 30 块），并带几块大的撑轮廓。
+      this._spawnDebris(d, 0.2 * vs, Math.round((26 + 22 * p) * boost), 0.95 * Math.min(1.4, boost), 1.35);
       this._spawnDust(d, 0.3 * vs, Math.round((5 + 3 * p) * boost), 1.15 * Math.min(1.5, vs), 0xc9a279);
+      // 贴地外扩尘环 + 一缕余烟：爆炸后坑口有一圈扬尘慢慢散
+      this._spawnDust(d, 0.55 * vs, 6, 1.35, 0xb99772);
+      this.smoke(this._v.copy(d).multiplyScalar(PLANET_RADIUS + h + 0.05 * WORLD_SCALE), 1.3);
       // —— 火光：白热火球 + 橙红外壳 + 侧向火舌 + 面向镜头的爆闪 + 火星 + 双层冲击环 ——
       this._spawnFire(d, h, S, 'core');
       this._spawnFire(d, h, S, 'shell');
@@ -1829,7 +1895,7 @@ export class ImpactFx {
       this._spawnSpokes(d, h, (0.34 + 0.2 * p) * Math.min(1.8, boost) * vs, 0x9ff0ff, 0.9);
       this._spawnFlash(d, h, (0.3 + 0.18 * p) * Math.min(1.7, boost) * vs);
       this._spawnWave(d, h, (0.22 + 0.12 * p) * Math.min(1.8, boost) * vs, 0.22, 0.5, 0xb9f4ff);
-      this._spawnDebris(d, 0.12 * vs, Math.round((8 + 10 * p) * boost), 0.95);
+      this._spawnDebris(d, 0.12 * vs, Math.round((26 + 26 * p) * boost), 0.95, 1.15);
       this._spawnEmbers(d, Math.round((14 + 18 * p) * boost), p, h);
       // 背面穿出：偏暖的一小蓬火花，说明真的打穿了
       this._spawnFlash(exit, this._sampleH(g, exit), (0.18 + 0.12 * p) * Math.min(1.5, boost));
@@ -1866,7 +1932,7 @@ export class ImpactFx {
       if (fierce) {
         this._spawnArc(d, axis, h, arcSize * 1.15, 0xffffff, { peak: 0.9, life: 0.22, from: 0.8, to: 1.05 });
       }
-      this._spawnDebris(d, 0.16 * vs, Math.round((7 + 6 * p) * boost), 0.85 * Math.min(1.6, boost));
+      this._spawnDebris(d, 0.16 * vs, Math.round((26 + 22 * p) * boost), 0.85 * Math.min(1.6, boost), 1.2);
       this._spawnDust(d, 0.18 * vs, 2, 0.8 * Math.min(1.5, vs), 0xbfa07d);
       this._spawnRimRocks(d, 0.14 * vs, Math.round(5 * boost), 0.7);
       this._spawnEmbers(d, Math.round((18 + 22 * p) * boost), p, h);
@@ -1884,7 +1950,7 @@ export class ImpactFx {
       // 右键挖土：浅坑 + 土屑 + 小环，和三种技能是同一套视觉语言
       this._addDecal(this.mats.pit, g, d, 0.1 * vs, { lift: 0.009, rings: 3, segs: 12 });
       this._addDecal(this.mats.scorch, g, d, 0.14 * vs, { lift: 0.005, rings: 6, segs: 20, roll: rnd() * TAU });
-      this._spawnDebris(d, 0.1 * vs, 4, 0.6);
+      this._spawnDebris(d, 0.1 * vs, 8, 0.6, 1.0);
       this._spawnDust(d, 0.09 * vs, 2, 0.5, 0xc9a279);
       this._spawnWave(d, h, 0.11 * vs, 0.22, 0.4, 0xd8b891);
     } else {
@@ -1905,7 +1971,7 @@ export class ImpactFx {
           segs: 28,
         });
       }
-      this._spawnDebris(d, 0.15 * vs, Math.round((10 + 12 * p) * boost), 0.85 * Math.min(1.6, boost));
+      this._spawnDebris(d, 0.15 * vs, Math.round((28 + 24 * p) * boost), 0.85 * Math.min(1.6, boost), 1.25);
       this._spawnDust(d, 0.14 * vs, 2, 0.62 * Math.min(1.5, vs), 0xc9a279);
       this._spawnFlash(d, h, (0.22 + 0.14 * p) * Math.min(1.7, boost) * vs);
       this._spawnWave(d, h, (0.24 + 0.08 * p) * Math.min(1.8, boost) * vs, 0.26, 0.55, 0xffe0b0);
@@ -1944,15 +2010,30 @@ export class ImpactFx {
 
   update(dt) {
     this.time += dt;
+    const keep = [];
     for (const d of this.decals) {
-      if (d.shown) continue;
-      // 12° chunk 的半对角约 0.15 rad，加进贴片帽角里做余量；4s 兜底避免永远不显形
-      const settled = !this._localPending(d.center, d.cap + 0.2);
-      if (settled || this.time - d.born > 4) {
-        d.shown = true;
-        d.mesh.visible = true;
+      if (!d.shown) {
+        // 12° chunk 的半对角约 0.15 rad，加进贴片帽角里做余量；4s 兜底避免永远不显形
+        const settled = !this._localPending(d.center, d.cap + 0.2);
+        if (settled || this.time - d.born > 4) {
+          d.shown = true;
+          d.mesh.visible = true;
+        }
+      }
+      // 损伤贴片随时间淡出：自愈补圆后地表不留永久黑疤
+      const age = this.time - d.born;
+      const fadeStart = d.life * 0.45;
+      const k = clamp((age - fadeStart) / (d.life - fadeStart), 0, 1);
+      d.mesh.material.opacity = 1 - k;
+      if (k >= 1) {
+        this.root.remove(d.mesh);
+        d.mesh.geometry.dispose();
+        d.mesh.material.dispose();
+      } else {
+        keep.push(d);
       }
     }
+    this.decals = keep;
     this._updateDebris(dt);
     this._updateSplash(dt);
     this._updateDust(dt);
@@ -1971,6 +2052,7 @@ export class ImpactFx {
     for (const d of this.decals) {
       this.root.remove(d.mesh);
       d.mesh.geometry.dispose();
+      d.mesh.material.dispose();
     }
     this.decals.length = 0;
     if (this.rimRocks) {

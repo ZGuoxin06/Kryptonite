@@ -70,6 +70,12 @@ export class PointerProvider {
     this.lastStackAt = 0;
 
     if (e.button === 0) {
+      // 先拾取落地石块：点石头 = 踢飞（石块交互），不进入堆土
+      const rock = this.fragments ? this.fragments.pickResting(this.camera, this.ndc) : null;
+      if (rock) {
+        this.handlers.onRockKick?.(rock.item, rock.point);
+        return;
+      }
       const p = this.pick();
       if (p) {
         this.stackDir = p.normalize();

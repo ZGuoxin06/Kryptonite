@@ -35,6 +35,7 @@ game.bus.on('chargeEnd', () => attackSound.chargeEnd());
 // 爆炸碎石（追加式）：飞行段用 InstancedMesh，落地转成 Fragments 持久实体（小人可搬运）。
 // 挂在 game 上供 SkillSystem 取用；重置时统一清空。
 const ejecta = new Ejecta(game.world, game.planet, game.bus, game.fragments);
+ejecta.camera = game.camera; // 飞行石块贴近镜头时按距离收敛，不糊住画面
 game.ejecta = ejecta;
 game.skills.ejecta = ejecta;
 window.__ejecta = ejecta;

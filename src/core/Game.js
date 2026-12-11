@@ -95,7 +95,7 @@ export class Game {
     );
 
     // 6.5 B：命中反馈统一走 bus 'impact'（与 MinionSystem / PhoneRemote 同一条事件），不再用 SkillSystem 直连回调
-    this.bus.on('impact', ({ skill, power, grade, force }) => this.onImpact(skill, power, { grade, force }));
+    this.bus.on('impact', ({ skill, power, grade, force, dir, hitAngle }) => this.onImpact(skill, power, { grade, force, dir, hitAngle }));
     // 小人 / 陨石砸回地表：与技能命中分开，不会误触发击飞和顿帧
     this.bus.on('surfaceImpact', (e) => this.onSurfaceImpact(e));
 
@@ -129,6 +129,7 @@ export class Game {
       // shearRate：最近 120ms 指针位移速度（R/s），POC-2 剪切响应用；缺省按旧行为
       onStack: (dir, shearRate) => this.stack(dir, shearRate),
       onDig: (dir) => this.dig(dir),
+      onRockKick: (item, point) => this.kickRock(item, point),
       onSkill: (skill, dir) => this.cast(skill, dir, 1),
       onSqueeze: (dir, progress) => this.squeeze(dir, progress),
       onSqueezeBurst: (dir) => this.squeezeBurst(dir),
@@ -147,6 +148,9 @@ export class Game {
       // [ ] 键 / Shift+滚轮：以 BRUSH.step 为步长微调笔刷
       onBrushAdjust: (dir) => this.adjustBrush(dir * BRUSH.step),
     });
+
+    // 石块交互：指针通道需要能拾取落地石块
+    this.pointer.fragments = this.fragments;
 
     // 贴地笔刷预览圈（挂在星球本地组里，跟着 squash 一起缩放）
     this.brushPreview = this._buildBrushPreview();
@@ -631,6 +635,11 @@ export class Game {
     const shake = (skill === 'boom' ? 0.6 : skill === 'slash' ? 0.18 : 0.24) * scale;
     this.rig.addShake(shake);
     this.hitstop = (skill === 'boom' ? 0.095 : skill === 'slash' ? 0.025 : 0.035) * scale;
+    // 命中把附近已落地/贴地的石块再次掀飞，避免旧石头悬空或嵌在新坑里
+    if (meta.dir) {
+      const reach = (meta.hitAngle || 0.2) * 1.3;
+      this.fragments.blastAt(meta.dir, reach, PLANET_RADIUS * 0.5 * (0.6 + 0.6 * power), power);
+    }
     if (strike) this.hud.setGrade(strike.grade, strike.force, strike.depth);
     this.hud.setClay(this.ledger.get('surface'));
   }
@@ -640,7 +649,14 @@ export class Game {
     if (!dir) return;
     const meteor = kind === 'fragment';
     // 溅射是轻反馈：每次落地都喷，不受下面的震屏节流限制
-    if (this.fx) this.fx.splash(dir, power);
+    if (this.fx) {
+      this.fx.splash(dir, power);
+      // 陨石落地补一蓬贴地尘雾，强化"砸出一蓬土"的观感
+      if (meteor && power > 0.4) {
+        const r = this.planet.surfaceRadius ? this.planet.surfaceRadius(dir) : PLANET_RADIUS;
+        this.fx.puff(dir.clone().multiplyScalar(r), 0.5 + 0.6 * power, 0xc9a279);
+      }
+    }
     const now = performance.now() / 1000;
     this._surfaceImpactAt = this._surfaceImpactAt || {};
     const key = meteor ? 'fragment' : 'minion';
@@ -654,6 +670,28 @@ export class Game {
     this.planet.bounce((meteor ? 0.018 : 0.005) * p);
     this.rig.addShake((meteor ? 0.07 : 0.025) * p);
     this.fx.impact({ skill: 'land', dir, power: p, kind });
+  }
+
+  /** 玩家点击落地石块：把它踢飞（石块交互），走与爆炸碎片同一套轨道物理 */
+  kickRock(item) {
+    if (!item || item.dead) return;
+    item.resting = false;
+    item.grounded = false;
+    item.groundTime = 0;
+    item.claimed = false;
+    item.phase = 'fly';
+    item.t = 0;
+    item.flightDur = 0.25;
+    const d = item.dir.clone();
+    const t = new THREE.Vector3(0, 1, 0).cross(d);
+    if (t.lengthSq() < 1e-8) t.set(1, 0, 0).cross(d);
+    t.normalize();
+    const sp = PLANET_RADIUS * (0.45 + Math.random() * 0.2);
+    item.vel.copy(d).multiplyScalar(sp).addScaledVector(t, sp * (Math.random() - 0.5) * 0.8);
+    item.spinX += (Math.random() - 0.5) * 8;
+    item.spinY += (Math.random() - 0.5) * 8;
+    if (this.fx) this.fx.splash(item.dir, 0.5);
+    this.rig.addShake(0.05);
   }
 
   async cycleInput() {

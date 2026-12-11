@@ -72,6 +72,10 @@ export class Ejecta {
     this.bus = bus;
     this.fragments = fragments;
     this.rng = makeRng(20261205);
+    // 镜头（可选）：用来把贴到镜头跟前的飞行石块按距离缩小，见 update 里的近距收敛
+    this.camera = null;
+    this._camLocal = new THREE.Vector3();
+    this._camReady = false;
 
     // 世界尺度换算：常量按「R / 旧时间尺度」标定，星球放大 + 慢放后整体联动
     this.R = PLANET_RADIUS;
@@ -108,15 +112,18 @@ export class Ejecta {
     // InstancedMesh 只能挂一个 geometry，所以每种变体各一个实例网格，共用材质与调色板。
     this.geomVariants = Math.max(1, EJECTA.geomVariants | 0);
     this.perVariant = Math.ceil(EJECTA.poolMax / this.geomVariants);
-    // 一点暖色自发光当作环境反弹光：碎石背光面不会糊成黑块，爆炸烟尘里轮廓更清楚
-    const chunkEmissive = new THREE.Color(0x1c1008);
+    // 一点暖色自发光当作环境反弹光：碎石背光面不会糊成黑块，爆炸烟尘里轮廓更清楚。
+    // 场景的环境光/补光偏蓝（0x2a3a52 / 0x86d4ff），背光面只吃得到蓝光，
+    // 暖色土块会整块变成深蓝剪影 —— 刚炸开、闪光还没铺开的那几帧尤其明显。
+    // 0x1c1008 换算成线性只有 0.01，等于没加；提到 0x4d2e18 才把背光面拉回暖褐色。
+    const chunkEmissive = new THREE.Color(0x4d2e18);
     this.chunkMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 0.42,
       metalness: 0.04,
       flatShading: true,
       emissive: chunkEmissive,
-      emissiveIntensity: 0.8,
+      emissiveIntensity: 1.0,
     });
     // 落地转持久实体时用带颜色的材质（飞行段靠 instanceColor 上色）
     this.materials = CHUNK_COLORS.map(
@@ -127,7 +134,7 @@ export class Ejecta {
           metalness: 0.04,
           flatShading: true,
           emissive: chunkEmissive,
-          emissiveIntensity: 0.8,
+          emissiveIntensity: 1.0,
         }),
     );
     this.variants = [];
@@ -411,11 +418,15 @@ export class Ejecta {
         const k = chunk.orbitK;
         chunk.orbitLocked = false;
         // 径向：冲出坑口（坑底到地表是引力井），速度足够大才有炸裂感。
-        const vRad = vCirc * (0.8 + this.rng() * 0.35);
+        const vRad = vCirc * (EJECTA.burstRadMin + this.rng() * EJECTA.burstRadSpread);
         // 切向：入轨前的初始角动量，统一方向但大小分散。
-        const vTan0 = vCirc * (0.6 + this.rng() * 0.4);
+        // 故意给得很小：默认机位离地表只有 2.6，俯视的地面视野只有 3.6 个单位宽，
+        // 切向速度接近圆速度（≈2.9/s）时石块 0.4 秒就横着飞出画面，爆裂只剩一闪。
+        // 入轨过渡期（orbitSettleTime）里 terrainTangentK 会把它们重新加速到圆速度，
+        // 所以这里只负责「先在坑口上方炸开、停一拍」，不负责入轨。
+        const vTan0 = vCirc * (EJECTA.burstTanMin + this.rng() * EJECTA.burstTanSpread);
         // 垂直：随机上下散开，制造"炸成一团"的层次，之后由环层弹簧收进各自高度。
-        const vLat = vCirc * (this.rng() - 0.5) * 0.6;
+        const vLat = vCirc * (this.rng() - 0.5) * EJECTA.burstLatSpread;
         const lat = this._lat.crossVectors(dirR, tangent).normalize();
         chunk.vel
           .copy(tangent).multiplyScalar(vTan0)
@@ -463,13 +474,16 @@ export class Ejecta {
       chunk.mass = c.mass ?? 0; // 粘土单位：决定弹道（轻高远/重低近）、落地下沉与搬运负载
       chunk.colorIdx = crust ? crust.colorIdx : c.colorIdx;
       // 双色：landColor 是原本的真实地表色（落地后沿用，炸绿地仍落绿土）；
-      // color 是飞行态显示色——在地表色上压暗、偏泥土色，否则绿地飞绿块、
+      // color 是飞行态显示色——向「坑壁露出来的岩土色」靠拢，否则绿地飞绿块、
       // 冰盖飞白块会融进背景，看着像"没有实体碎石、只有特效"。
+      // 海面更糟：海底壳层是深蓝的，飞出来的石块和海面同色，闪光一灭就整片消失，
+      // 爆裂只剩 0.3 秒。目标色取浅暖岩土色（不是原来的深褐），把深色石块提亮。
       chunk.landColor = crust?.color
         ? crust.color.clone()
         : new THREE.Color(CHUNK_COLORS[chunk.colorIdx]);
       chunk.color = chunk.landColor.clone().lerp(
-        new THREE.Color(0x6b543f), EJECTA.flightColorContrast,
+        new THREE.Color(EJECTA.flightTint),
+        EJECTA.flightColorContrast,
       );
       chunk.age = 0;
       chunk.burst = burst;
@@ -554,6 +568,14 @@ export class Ejecta {
     const g = this.gravity;
     const dragBase = this.drag;
     this.landCooldown = Math.max(0, this.landCooldown - dt);
+
+    // 镜头在本地坐标系里的位置（parent 跟着星球自转，chunk.pos 是本地坐标）
+    this._camReady = false;
+    if (this.camera && this.parent) {
+      this._camLocal.copy(this.camera.position);
+      this.parent.worldToLocal(this._camLocal);
+      this._camReady = true;
+    }
     // 地上待搬碎片数：达到上限就暂时不放行落地，让天上的碎石继续绕行。
     // 破坏度低频刷新：星球被挖空后，地上的碎石会被小人搬走补坑，
     // damageVolume 随之下降，环绕块才逐步放行落地。
@@ -677,7 +699,14 @@ export class Ejecta {
       }
 
       this._q.setFromEuler(c.rot);
-      this._s.set(c.sx, c.sy, c.sz);
+      // 近距收敛：飞行段石块被放大了好几倍，默认机位离地表只有 2.6，
+      // 石块飞到镜头跟前时会在画面上糊成一面墙，把「从坑里炸出来」整个盖住。
+      // 按到镜头的距离等比缩小 → 屏幕上视角大小保持不变，飞过镜头也不遮挡画面。
+      let near = 1;
+      if (this._camReady) {
+        near = Math.min(1, Math.max(EJECTA.nearShrinkMin, c.pos.distanceTo(this._camLocal) / EJECTA.nearShrinkDist));
+      }
+      this._s.set(c.sx * near, c.sy * near, c.sz * near);
       this._m.compose(c.pos, this._q, this._s);
       this._setChunkMatrix(i, this._m);
       dirty = true;
@@ -794,11 +823,22 @@ export class Ejecta {
   }
 
   _writeChunkMatrices() {
+    // 与 update 同一条近距收敛，避免新生石块第一帧以全尺寸糊在镜头前
+    let camReady = false;
+    if (this.camera && this.parent) {
+      this._camLocal.copy(this.camera.position);
+      this.parent.worldToLocal(this._camLocal);
+      camReady = true;
+    }
     for (let i = 0; i < this.chunks.length; i += 1) {
       const c = this.chunks[i];
       if (!c.active) continue;
+      let near = 1;
+      if (camReady) {
+        near = Math.min(1, Math.max(EJECTA.nearShrinkMin, c.pos.distanceTo(this._camLocal) / EJECTA.nearShrinkDist));
+      }
       this._q.setFromEuler(c.rot);
-      this._s.set(c.sx, c.sy, c.sz);
+      this._s.set(c.sx * near, c.sy * near, c.sz * near);
       this._m.compose(c.pos, this._q, this._s);
       this._setChunkMatrix(i, this._m);
     }
